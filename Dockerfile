@@ -1,7 +1,7 @@
 # Multi-stage build
 
 # Stage 1: Build Frontend
-FROM oven/bun:1.3-alpine AS frontend-builder
+FROM oven/bun:1.5-alpine AS frontend-builder
 ENV BUN_CONFIG_REGISTRY=https://registry.npmmirror.com
 WORKDIR /app/web
 COPY web/package.json web/bun.lock ./
@@ -28,7 +28,7 @@ ARG VERSION=dev
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o msp-server ./cmd/msp
 
 # Stage 3: Runtime
-FROM alpine:3.24
+FROM alpine:3.25
 WORKDIR /app
 
 # FFmpeg for transcode/thumbnails/probing; no sqlite libs needed (pure Go driver)

@@ -1,3 +1,4 @@
+import { pinyin } from 'pinyin-pro';
 import { state } from '../state.js';
 import { compareNames } from '../utils.js';
 
@@ -65,9 +66,8 @@ function getPinyinForms(name) {
   let entry = pinyinCache.get(name);
   if (entry) return entry;
   try {
-    const { pinyinPro } = window;
-    const full = pinyinPro.pinyin(name, { toneType: "none", type: "array" }).join("").toLowerCase();
-    const first = pinyinPro.pinyin(name, { pattern: "first", toneType: "none" }).replace(/\s+/g, "").toLowerCase();
+    const full = pinyin(name, { toneType: "none", type: "array" }).join("").toLowerCase();
+    const first = pinyin(name, { pattern: "first", toneType: "none" }).replace(/\s+/g, "").toLowerCase();
     entry = { full, first };
   } catch {
     entry = { full: "", first: "" };
@@ -99,25 +99,19 @@ export function filterFiles(list) {
   }
 
   if (!result) {
-    const { pinyinPro } = window;
-    if (pinyinPro) {
-      if (state.media !== pinyinCacheMedia) {
-        pinyinCache.clear();
-        pinyinCacheMedia = state.media;
-      }
-      const lower = q.toLowerCase();
-      const qp = lower.replace(/\s+/g, "");
-      result = list.filter(x => {
-        const name = x.name || "";
-        if (name.toLowerCase().includes(lower) || (x.shareLabel || "").toLowerCase().includes(lower)) return true;
-        if (!qp) return false;
-        const { full, first } = getPinyinForms(name);
-        return full.includes(qp) || first.includes(qp);
-      });
-    } else {
-      const lower = q.toLowerCase();
-      result = list.filter(x => (x.name || "").toLowerCase().includes(lower) || (x.shareLabel || "").toLowerCase().includes(lower));
+    if (state.media !== pinyinCacheMedia) {
+      pinyinCache.clear();
+      pinyinCacheMedia = state.media;
     }
+    const lower = q.toLowerCase();
+    const qp = lower.replace(/\s+/g, "");
+    result = list.filter(x => {
+      const name = x.name || "";
+      if (name.toLowerCase().includes(lower) || (x.shareLabel || "").toLowerCase().includes(lower)) return true;
+      if (!qp) return false;
+      const { full, first } = getPinyinForms(name);
+      return full.includes(qp) || first.includes(qp);
+    });
   }
 
   cachedFilterSource = list;

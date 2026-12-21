@@ -1,3 +1,6 @@
+import Plyr from 'plyr';
+import Hls from 'hls.js';
+import plyrSvgUrl from '../../../node_modules/plyr/dist/plyr.svg?url';
 import { state, el, canStorage } from '../state.js';
 import { t } from '../i18n.js';
 import { gpGet, gpSet, logRemote, rememberEnabled, hlsSessionIdFromUrl, stopHlsSession } from '../api.js';
@@ -195,6 +198,7 @@ export function applyPlyr(element, onMediaEnded) {
   }
 
   opts.settings = ['captions', 'quality', 'speed', 'loop'];
+  opts.iconUrl = plyrSvgUrl;
   opts.fullscreen = { enabled: true, fallback: true };
   opts.storage = { enabled: !!canStorage() };
   opts.tooltips = { controls: true, seek: true };
@@ -339,7 +343,7 @@ export function applySource(element, url, isVideo, onReady) {
   }
 
   if (isVideo && url && (url.includes("/api/hls/") || url.includes(".m3u8"))) {
-    if (window.Hls && Hls.isSupported()) {
+    if (Hls && Hls.isSupported()) {
       try {
         if (state.hls) {
           try { state.hls.destroy(); } catch { }
