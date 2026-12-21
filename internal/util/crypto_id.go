@@ -15,13 +15,22 @@ import (
 // deterministic nonce derived from the path via HMAC-SHA256.
 // A nil key causes EncodeID to fall back to plain base64.
 type IDCodec struct {
-	key []byte
+	key  []byte
+	aead cipher.AEAD
 }
 
 // NewIDCodec creates a new IDCodec. A nil key causes EncodeID to fall back
 // to plain base64.
 func NewIDCodec(key []byte) *IDCodec {
-	return &IDCodec{key: key}
+	c := &IDCodec{key: key}
+	if len(key) > 0 {
+		if block, err := aes.NewCipher(key); err == nil {
+			if gcm, err := cipher.NewGCM(block); err == nil {
+				c.aead = gcm
+			}
+		}
+	}
+	return c
 }
 
 // LoadOrCreateKey loads an existing 32-byte key from path, or generates
@@ -41,18 +50,29 @@ func LoadOrCreateKey(path string) ([]byte, error) {
 	return key, nil
 }
 
-// EncodeID encrypts an absolute path into a URL-safe base64 string.
-// Falls back to plain base64 if no key is configured.
-func (c *IDCodec) EncodeID(path string) string {
+func (c *IDCodec) getAEAD() cipher.AEAD {
 	if c == nil || c.key == nil {
-		return base64.RawURLEncoding.EncodeToString([]byte(path))
+		return nil
+	}
+	if c.aead != nil {
+		return c.aead
 	}
 	block, err := aes.NewCipher(c.key)
 	if err != nil {
-		return base64.RawURLEncoding.EncodeToString([]byte(path))
+		return nil
 	}
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
+		return nil
+	}
+	return gcm
+}
+
+// EncodeID encrypts an absolute path into a URL-safe base64 string.
+// Falls back to plain base64 if no key is configured.
+func (c *IDCodec) EncodeID(path string) string {
+	gcm := c.getAEAD()
+	if gcm == nil {
 		return base64.RawURLEncoding.EncodeToString([]byte(path))
 	}
 	nonce := make([]byte, gcm.NonceSize())
@@ -78,13 +98,9 @@ func (c *IDCodec) DecodeID(id string) (string, error) {
 	if c == nil || c.key == nil {
 		return string(b), nil
 	}
-	block, err := aes.NewCipher(c.key)
-	if err != nil {
-		return "", err
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", err
+	gcm := c.getAEAD()
+	if gcm == nil {
+		return "", errors.New("bad id")
 	}
 	nonceSize := gcm.NonceSize()
 	if len(b) < nonceSize {

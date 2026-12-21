@@ -364,3 +364,48 @@ func contains(s, substr string) bool {
 func jsonMarshal(v any) ([]byte, error) {
 	return json.Marshal(v)
 }
+
+func TestInvalidateBlocksStaleBuildCommit(t *testing.T) {
+	c := NewMediaCache(nil, filepath.Join(t.TempDir(), "cache.json"), 5*time.Minute)
+	c.mu.Lock()
+	buildGen := c.gen
+	c.building = true
+	c.mu.Unlock()
+
+	c.Invalidate()
+
+	committed := c.finishBuildLocked(context.Background(), buildGen, true, "stale-key", time.Now(), "W/stale", domain.MediaResponse{}, []byte(`{}`))
+	if committed {
+		t.Fatal("expected stale build commit to be rejected after Invalidate")
+	}
+	if _, ok := c.PeekETag(); ok {
+		t.Fatal("expected cache to remain invalidated")
+	}
+}
+
+func TestRefreshQueuesPendingWhileBuilding(t *testing.T) {
+	c := NewMediaCache(nil, filepath.Join(t.TempDir(), "cache.json"), 5*time.Minute)
+	c.SetBackgroundContext(context.Background())
+
+	c.mu.Lock()
+	buildGen := c.gen
+	c.building = true
+	c.mu.Unlock()
+
+	shares := []domain.Share{{Label: "V", Path: t.TempDir()}}
+	c.Refresh(shares, config.BlacklistConfig{}, 100)
+
+	c.mu.Lock()
+	hasPending := c.pending != nil
+	c.mu.Unlock()
+	if !hasPending {
+		t.Fatal("expected Refresh while building to queue a pending rebuild")
+	}
+
+	c.finishBuildLocked(context.Background(), buildGen, true, "old-key", time.Now(), "W/old", domain.MediaResponse{}, []byte(`{}`))
+	c.WaitForBackground()
+
+	if etag, ok := c.PeekETag(); !ok || etag == "W/old" {
+		t.Fatalf("expected queued rebuild to replace stale cache, etag=%q ok=%v", etag, ok)
+	}
+}

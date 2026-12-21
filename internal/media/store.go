@@ -3,6 +3,7 @@ package media
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"msp/internal/config"
@@ -13,6 +14,22 @@ import (
 
 	"gorm.io/gorm"
 )
+
+var lastScanID atomic.Int64
+
+func nextScanID() int64 {
+	now := time.Now().UnixNano()
+	for {
+		prev := lastScanID.Load()
+		next := now
+		if next <= prev {
+			next = prev + 1
+		}
+		if lastScanID.CompareAndSwap(prev, next) {
+			return next
+		}
+	}
+}
 
 // LoadMediaFromDB 从数据库加载媒体列表。
 func (mp *MediaProcessor) LoadMediaFromDB(ctx context.Context, cacheKey string, shares []domain.Share) (domain.MediaResponse, time.Time, bool, error) {
@@ -96,9 +113,17 @@ func (mp *MediaProcessor) IndexMediaToDB(ctx context.Context, cacheKey string, s
 	mp.CancelPostScanHook()
 
 	builtAt = time.Now()
-	scanID = builtAt.UnixNano()
+	scanID = nextScanID()
 
 	validShares, shareRoots := prepareShares(shares)
+
+	// Walk filesystem shares BEFORE starting the SQLite write transaction so slow
+	// disks / large libraries never hold SQLite's single-writer lock during I/O
+	// and starve progress / favorites / prefs writes.
+	items, err := mp.collectScanItems(ctx, scanID, validShares, blacklist, maxItems)
+	if err != nil {
+		return 0, time.Time{}, false, err
+	}
 
 	tx := mp.db.DB().WithContext(ctx).Begin()
 	if tx.Error != nil {
@@ -117,11 +142,17 @@ func (mp *MediaProcessor) IndexMediaToDB(ctx context.Context, cacheKey string, s
 		return 0, time.Time{}, false, err
 	}
 
-	seen, err := mp.performScan(ctx, tx, scanID, validShares, blacklist, maxItems)
-	if err != nil {
-		return 0, time.Time{}, false, err
+	const batchSize = 200
+	for start := 0; start < len(items); start += batchSize {
+		end := start + batchSize
+		if end > len(items) {
+			end = len(items)
+		}
+		if err := mp.db.UpsertMediaItems(ctx, tx, items[start:end]); err != nil {
+			return 0, time.Time{}, false, fmt.Errorf("batch upsert media items: %w", err)
+		}
 	}
-	complete = seen < limit
+	complete = len(items) < limit
 
 	if err := mp.db.SetScanMeta(ctx, tx, cacheKey, domain.MediaScan{ScanID: scanID, BuiltAt: builtAt.UnixNano(), Complete: complete}); err != nil {
 		return 0, time.Time{}, false, err
@@ -148,53 +179,31 @@ func prepareShares(shares []domain.Share) (validShares []domain.Share, shareRoot
 	return validShares, shareRoots
 }
 
-func (mp *MediaProcessor) performScan(ctx context.Context, tx *gorm.DB, scanID int64, shares []domain.Share, blacklist config.BlacklistConfig, maxItems int) (int, error) {
-	seen := 0
+func (mp *MediaProcessor) collectScanItems(ctx context.Context, scanID int64, shares []domain.Share, blacklist config.BlacklistConfig, maxItems int) ([]domain.MediaItem, error) {
 	limit := maxItems
 	if limit <= 0 {
 		limit = constants.DBScanLimit
 	}
 
-	const batchSize = 100
-	batch := make([]domain.MediaItem, 0, batchSize)
-	batchPaths := make(map[string]bool, batchSize)
+	var items []domain.MediaItem
+	seenPaths := make(map[string]bool)
 
 	cb := func(item domain.MediaItem, path string, root string) error {
+		if seenPaths[path] {
+			return nil
+		}
+		seenPaths[path] = true
 		item.ScanID = scanID
 		item.ShareRoot = root
 		item.Path = path
-
-		if batchPaths[path] {
-			return nil
-		}
-		batchPaths[path] = true
-		batch = append(batch, item)
-
-		if len(batch) >= batchSize {
-			if err := mp.db.UpsertMediaItems(ctx, tx, batch); err != nil {
-				return fmt.Errorf("batch upsert media items: %w", err)
-			}
-			batch = batch[:0]
-			for k := range batchPaths {
-				delete(batchPaths, k)
-			}
-		}
-
-		seen++
+		items = append(items, item)
 		return nil
 	}
 
 	if err := scanner.WalkShares(ctx, shares, blacklist, limit, cb, mp.idCodec); err != nil {
-		return 0, fmt.Errorf("walk shares: %w", err)
+		return nil, fmt.Errorf("walk shares: %w", err)
 	}
-
-	if len(batch) > 0 {
-		if err := mp.db.UpsertMediaItems(ctx, tx, batch); err != nil {
-			return 0, fmt.Errorf("final batch upsert: %w", err)
-		}
-	}
-
-	return seen, nil
+	return items, nil
 }
 
 func (mp *MediaProcessor) cleanupStaleData(ctx context.Context, tx *gorm.DB, scanID int64, shareRoots []string) error {

@@ -79,3 +79,21 @@ func TestCleanupStaleHLSTempDirs(t *testing.T) {
 	}
 	_ = mp
 }
+
+func TestTailBufferBoundsSize(t *testing.T) {
+	var tb tailBuffer
+	chunk := strings.Repeat("a", maxStderrTailBytes+500)
+	if _, err := tb.Write([]byte(chunk)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tb.Write([]byte("TAIL")); err != nil {
+		t.Fatal(err)
+	}
+	got := tb.String()
+	if len(got) != maxStderrTailBytes {
+		t.Fatalf("expected length %d, got %d", maxStderrTailBytes, len(got))
+	}
+	if !strings.HasSuffix(got, "TAIL") {
+		t.Errorf("expected tail suffix, got end %q", got[len(got)-10:])
+	}
+}

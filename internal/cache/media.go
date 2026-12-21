@@ -19,15 +19,25 @@ import (
 	"msp/internal/util"
 )
 
+type pendingBuild struct {
+	key       string
+	shares    []domain.Share
+	blacklist config.BlacklistConfig
+	maxItems  int
+}
+
 type MediaCache struct {
 	mu            sync.Mutex
 	cond          *sync.Cond
 	key           string
 	builtAt       time.Time
 	ttl           time.Duration
+	resp          domain.MediaResponse
 	respJSON      []byte
 	etag          string
 	building      bool
+	gen           uint64
+	pending       *pendingBuild
 	cacheFilePath string
 	bg            sync.WaitGroup
 	bgCtx         context.Context
@@ -76,22 +86,26 @@ func (c *MediaCache) WaitForBackground() {
 	c.bg.Wait()
 }
 
-func (c *MediaCache) unmarshalResp() domain.MediaResponse {
-	var r domain.MediaResponse
-	if len(c.respJSON) > 0 {
+func (c *MediaCache) copyRespLocked() domain.MediaResponse {
+	if len(c.respJSON) > 0 && c.resp.Videos == nil && c.resp.Audios == nil && c.resp.Images == nil && c.resp.Others == nil && c.resp.Shares == nil {
+		var r domain.MediaResponse
 		if err := json.Unmarshal(c.respJSON, &r); err != nil {
 			slog.Warn("cache unmarshal error", "err", err)
 		}
+		c.resp = r
 	}
-	return r
+	return c.resp
 }
 
 func (c *MediaCache) Invalidate() {
 	c.mu.Lock()
+	c.gen++
 	c.key = ""
 	c.etag = ""
 	c.builtAt = time.Time{}
+	c.resp = domain.MediaResponse{}
 	c.respJSON = nil
+	c.pending = nil
 	c.mu.Unlock()
 	_ = os.Remove(c.cacheFilePath)
 }
@@ -106,6 +120,14 @@ func (c *MediaCache) PeekETag() (string, bool) {
 }
 
 func (c *MediaCache) GetOrBuild(ctx context.Context, shares []domain.Share, blacklist config.BlacklistConfig, refresh bool, maxItems int) (domain.MediaResponse, string) {
+	resp, _, etag := c.GetOrBuildRaw(ctx, shares, blacklist, refresh, maxItems)
+	return resp, etag
+}
+
+// GetOrBuildRaw returns the cached/built MediaResponse along with its pre-marshaled
+// JSON bytes (when available) and ETag so callers serving the full library can
+// stream bytes directly without re-marshaling.
+func (c *MediaCache) GetOrBuildRaw(ctx context.Context, shares []domain.Share, blacklist config.BlacklistConfig, refresh bool, maxItems int) (domain.MediaResponse, []byte, string) {
 	key := CacheKey(shares, blacklist)
 	bgCtx := c.background()
 
@@ -113,52 +135,71 @@ func (c *MediaCache) GetOrBuild(ctx context.Context, shares []domain.Share, blac
 	if c.key == key && !c.builtAt.IsZero() && !refresh {
 		if time.Since(c.builtAt) >= c.ttl && !c.building {
 			c.building = true
+			buildGen := c.gen
 			c.mu.Unlock()
-			c.runBg(func() { c.rebuild(bgCtx, key, shares, blacklist, maxItems) })
+			c.runBg(func() { c.rebuild(bgCtx, buildGen, key, shares, blacklist, maxItems) })
 			c.mu.Lock()
 		}
-		r := c.unmarshalResp()
+		r := c.copyRespLocked()
+		raw := c.respJSON
 		etag := c.etag
 		c.mu.Unlock()
-		return r, etag
+		return r, raw, etag
 	}
 
 	if c.building {
-		r := c.unmarshalResp()
+		if refresh || c.key != key {
+			c.pending = &pendingBuild{
+				key:       key,
+				shares:    append([]domain.Share(nil), shares...),
+				blacklist: blacklist,
+				maxItems:  maxItems,
+			}
+		}
+		r := c.copyRespLocked()
 		r.Scanning = true
 		etag := c.etag
 		c.mu.Unlock()
-		return r, etag
+		return r, nil, etag
 	}
 
 	if refresh {
 		c.building = true
-		c.runBg(func() { c.rebuild(bgCtx, key, shares, blacklist, maxItems) })
-		r := c.unmarshalResp()
+		buildGen := c.gen
+		c.runBg(func() { c.rebuild(bgCtx, buildGen, key, shares, blacklist, maxItems) })
+		r := c.copyRespLocked()
 		r.Scanning = true
 		etag := c.etag
 		c.mu.Unlock()
-		return r, etag
+		return r, nil, etag
 	}
 
 	if c.key != key {
+		loadGen := c.gen
 		c.mu.Unlock()
 		if resp, builtAt, ok, dbErr := c.processor.LoadMediaFromDB(ctx, key, shares); ok && !builtAt.IsZero() {
 			if dbErr != nil {
 				slog.Warn("LoadMediaFromDB error", "err", dbErr)
 			}
 			etag := WeakETag(key, builtAt)
-			c.mu.Lock()
-			if b, err := json.Marshal(resp); err != nil {
+			resp.VideosTotal = len(resp.Videos)
+			resp.AudiosTotal = len(resp.Audios)
+			resp.ImagesTotal = len(resp.Images)
+			resp.OthersTotal = len(resp.Others)
+			b, err := json.Marshal(resp)
+			if err != nil {
 				slog.Warn("cache marshal error", "err", err)
-			} else {
-				c.respJSON = b
 			}
-			c.key = key
-			c.builtAt = builtAt
-			c.etag = etag
+			c.mu.Lock()
+			if c.gen == loadGen && !c.building {
+				c.resp = resp
+				c.respJSON = b
+				c.key = key
+				c.builtAt = builtAt
+				c.etag = etag
+			}
 			c.mu.Unlock()
-			return resp, etag
+			return resp, b, etag
 		}
 		c.mu.Lock()
 	}
@@ -167,9 +208,17 @@ func (c *MediaCache) GetOrBuild(ctx context.Context, shares []domain.Share, blac
 	// disconnect never kills an in-progress scan. The request ctx only bounds
 	// how long this caller waits for the result.
 	c.building = true
+	buildGen := c.gen
 	c.mu.Unlock()
-	c.runBg(func() { c.rebuild(bgCtx, key, shares, blacklist, maxItems) })
-	return c.waitForBuild(ctx, key)
+	c.runBg(func() { c.rebuild(bgCtx, buildGen, key, shares, blacklist, maxItems) })
+	r, etag := c.waitForBuild(ctx, key)
+	c.mu.Lock()
+	var raw []byte
+	if !r.Scanning && c.key == key {
+		raw = c.respJSON
+	}
+	c.mu.Unlock()
+	return r, raw, etag
 }
 
 // waitForBuild blocks until the in-flight build finishes or ctx is done.
@@ -190,18 +239,18 @@ func (c *MediaCache) waitForBuild(ctx context.Context, key string) (domain.Media
 	}
 	if c.building {
 		// Request ctx cancelled while the build is still running.
-		r := c.unmarshalResp()
+		r := c.copyRespLocked()
 		r.Scanning = true
 		return r, c.etag
 	}
 	if c.key == key && !c.builtAt.IsZero() {
-		return c.unmarshalResp(), c.etag
+		return c.copyRespLocked(), c.etag
 	}
 	// Build failed; nothing usable in cache.
 	return domain.MediaResponse{}, ""
 }
 
-func (c *MediaCache) buildAndUpdate(ctx context.Context, key string, shares []domain.Share, blacklist config.BlacklistConfig, maxItems int) (domain.MediaResponse, string, error) {
+func (c *MediaCache) buildAndUpdate(ctx context.Context, buildGen uint64, key string, shares []domain.Share, blacklist config.BlacklistConfig, maxItems int) (domain.MediaResponse, string, error) {
 	var resp domain.MediaResponse
 	builtAt := time.Now()
 	var buildErr error
@@ -231,61 +280,87 @@ func (c *MediaCache) buildAndUpdate(ctx context.Context, key string, shares []do
 	}
 
 	if buildErr != nil {
-		c.mu.Lock()
-		c.building = false
-		c.cond.Broadcast()
-		c.mu.Unlock()
+		c.finishBuildLocked(ctx, buildGen, false, key, time.Time{}, "", domain.MediaResponse{}, nil)
 		return domain.MediaResponse{}, "", buildErr
 	}
 
 	etag := WeakETag(key, builtAt)
+	resp.VideosTotal = len(resp.Videos)
+	resp.AudiosTotal = len(resp.Audios)
+	resp.ImagesTotal = len(resp.Images)
+	resp.OthersTotal = len(resp.Others)
 
 	b, err := json.Marshal(resp)
 	if err != nil {
-		c.mu.Lock()
-		c.building = false
-		c.cond.Broadcast()
-		c.mu.Unlock()
+		c.finishBuildLocked(ctx, buildGen, false, key, time.Time{}, "", domain.MediaResponse{}, nil)
 		return domain.MediaResponse{}, "", fmt.Errorf("marshal cache: %w", err)
 	}
 
-	c.mu.Lock()
-	c.respJSON = b
-	c.key = key
-	c.builtAt = builtAt
-	c.etag = etag
-	c.building = false
-	c.cond.Broadcast()
-	c.mu.Unlock()
+	committed := c.finishBuildLocked(ctx, buildGen, true, key, builtAt, etag, resp, b)
 
-	if !c.processor.IsDBAvailable() {
+	if committed && !c.processor.IsDBAvailable() {
 		c.runBg(func() { c.saveToDisk(c.background(), key, builtAt, etag, resp) })
 	}
 
 	return resp, etag, nil
 }
 
-func (c *MediaCache) rebuild(ctx context.Context, key string, shares []domain.Share, blacklist config.BlacklistConfig, maxItems int) {
-	_, _, err := c.buildAndUpdate(ctx, key, shares, blacklist, maxItems)
+func (c *MediaCache) finishBuildLocked(ctx context.Context, buildGen uint64, ok bool, key string, builtAt time.Time, etag string, resp domain.MediaResponse, raw []byte) bool {
+	c.mu.Lock()
+	committed := false
+	if ok && c.gen == buildGen {
+		c.resp = resp
+		c.respJSON = raw
+		c.key = key
+		c.builtAt = builtAt
+		c.etag = etag
+		committed = true
+	}
+
+	next := c.pending
+	c.pending = nil
+	if next != nil && ctx.Err() == nil {
+		nextGen := c.gen
+		c.building = true
+		c.mu.Unlock()
+		c.runBg(func() { c.rebuild(c.background(), nextGen, next.key, next.shares, next.blacklist, next.maxItems) })
+		return committed
+	}
+
+	c.building = false
+	c.cond.Broadcast()
+	c.mu.Unlock()
+	return committed
+}
+
+func (c *MediaCache) rebuild(ctx context.Context, buildGen uint64, key string, shares []domain.Share, blacklist config.BlacklistConfig, maxItems int) {
+	_, _, err := c.buildAndUpdate(ctx, buildGen, key, shares, blacklist, maxItems)
 	if err != nil {
 		slog.Warn("MediaCache rebuild error", "err", err)
 	}
 }
 
 // Refresh triggers an asynchronous rebuild for the given shares/blacklist,
-// e.g. after a config hot-reload. It never blocks the caller; if a build is
-// already in progress it is a no-op. The rebuild is tracked by
-// WaitForBackground.
+// e.g. after a config hot-reload. If a build is already in progress, the latest
+// request is queued as pending and runs immediately after the active build ends.
 func (c *MediaCache) Refresh(shares []domain.Share, blacklist config.BlacklistConfig, maxItems int) {
 	key := CacheKey(shares, blacklist)
 	c.mu.Lock()
+	c.gen++
 	if c.building {
+		c.pending = &pendingBuild{
+			key:       key,
+			shares:    append([]domain.Share(nil), shares...),
+			blacklist: blacklist,
+			maxItems:  maxItems,
+		}
 		c.mu.Unlock()
 		return
 	}
 	c.building = true
+	buildGen := c.gen
 	c.mu.Unlock()
-	c.runBg(func() { c.rebuild(c.background(), key, shares, blacklist, maxItems) })
+	c.runBg(func() { c.rebuild(c.background(), buildGen, key, shares, blacklist, maxItems) })
 }
 
 func (c *MediaCache) LoadFromDisk(key string) bool {
@@ -311,15 +386,17 @@ func (c *MediaCache) LoadFromDisk(key string) bool {
 		return false
 	}
 
+	raw, err := json.Marshal(v.Resp)
+	if err != nil {
+		slog.Warn("cache marshal error", "err", err)
+	}
+
 	c.mu.Lock()
 	c.key = v.Key
 	c.builtAt = time.Unix(0, v.BuiltAt)
 	c.etag = v.ETag
-	if b, err := json.Marshal(v.Resp); err != nil {
-		slog.Warn("cache marshal error", "err", err)
-	} else {
-		c.respJSON = b
-	}
+	c.resp = v.Resp
+	c.respJSON = raw
 	c.mu.Unlock()
 	return true
 }

@@ -1,13 +1,17 @@
 package handler
 
 import (
+	"compress/gzip"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"msp/internal/config"
 	"msp/internal/server"
+	"msp/internal/storage"
 )
 
 func TestIPFiltering(t *testing.T) {
@@ -305,4 +309,107 @@ func TestWithSecurityMiddleware(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWithGzipSkipsEmptyStatusBodies(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/304", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotModified)
+	})
+	mux.HandleFunc("/api/204", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/api/ok", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	h := WithGzip(mux)
+
+	for _, tc := range []struct {
+		path string
+		code int
+	}{
+		{"/api/304", http.StatusNotModified},
+		{"/api/204", http.StatusNoContent},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+
+		if w.Code != tc.code {
+			t.Fatalf("%s: expected status %d, got %d", tc.path, tc.code, w.Code)
+		}
+		if ce := w.Header().Get("Content-Encoding"); ce != "" {
+			t.Fatalf("%s: expected empty Content-Encoding, got %q", tc.path, ce)
+		}
+		if w.Body.Len() != 0 {
+			t.Fatalf("%s: expected empty body, got %d bytes", tc.path, w.Body.Len())
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/ok", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || w.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("/api/ok: unexpected status=%d ce=%q", w.Code, w.Header().Get("Content-Encoding"))
+	}
+	gr, err := gzip.NewReader(w.Body)
+	if err != nil {
+		t.Fatalf("gzip.NewReader error: %v", err)
+	}
+	defer func() { _ = gr.Close() }()
+	raw, err := io.ReadAll(gr)
+	if err != nil {
+		t.Fatalf("gzip read error: %v", err)
+	}
+	if string(raw) != `{"ok":true}` {
+		t.Fatalf("expected compressed JSON payload, got %q", string(raw))
+	}
+}
+
+func TestTunnelEffectiveIPPINIsolation(t *testing.T) {
+	s := server.New(filepath.Join(t.TempDir(), "config.json"), nil)
+	if err := s.UpdateConfig(func(cfg *config.Config) {
+		cfg.Security.PINEnabled = true
+		cfg.Security.PIN = "1234"
+	}); err != nil {
+		t.Fatalf("UpdateConfig: %v", err)
+	}
+	store := storage.NewStore(nil)
+	h := New(Deps{Config: s, Media: s, Session: s, Logger: s, Progress: store, Prefs: store, Favorites: store})
+
+	// 5 failed attempts from attacker IP behind loopback tunnel.
+	for i := 0; i < maxPINFailures; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/api/pin", strings.NewReader(`{"pin":"0000"}`))
+		req.RemoteAddr = "127.0.0.1:43210"
+		req.Header.Set("CF-Connecting-IP", "203.0.113.10")
+		w := httptest.NewRecorder()
+		h.HandlePIN(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("attempt %d: expected 200, got %d", i+1, w.Code)
+		}
+	}
+
+	// Attacker IP is now locked (429), while a second tunnel user (203.0.113.11) is unaffected.
+	reqLocked := httptest.NewRequest(http.MethodPost, "/api/pin", strings.NewReader(`{"pin":"1234"}`))
+	reqLocked.RemoteAddr = "127.0.0.1:43210"
+	reqLocked.Header.Set("CF-Connecting-IP", "203.0.113.10")
+	wLocked := httptest.NewRecorder()
+	h.HandlePIN(wLocked, reqLocked)
+	if wLocked.Code != http.StatusTooManyRequests {
+		t.Fatalf("attacker IP should be 429, got %d", wLocked.Code)
+	}
+
+	reqOther := httptest.NewRequest(http.MethodPost, "/api/pin", strings.NewReader(`{"pin":"1234"}`))
+	reqOther.RemoteAddr = "127.0.0.1:43211"
+	reqOther.Header.Set("CF-Connecting-IP", "203.0.113.11")
+	wOther := httptest.NewRecorder()
+	h.HandlePIN(wOther, reqOther)
+	if wOther.Code != http.StatusOK {
+		t.Fatalf("other tunnel user should not be locked out, got %d", wOther.Code)
+	}
+	resetPINAttempt("203.0.113.10")
+	resetPINAttempt("203.0.113.11")
 }

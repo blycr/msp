@@ -16,11 +16,49 @@ import (
 
 type gzipResponseWriter struct {
 	http.ResponseWriter
-	gw *gzip.Writer
+	gw          *gzip.Writer
+	wroteHeader bool
+	bypass      bool
 }
 
-func (g gzipResponseWriter) Write(p []byte) (int, error) {
+func (g *gzipResponseWriter) WriteHeader(code int) {
+	if g.wroteHeader {
+		return
+	}
+	g.wroteHeader = true
+	if code < 200 || code == http.StatusNoContent || code == http.StatusNotModified || g.Header().Get("Content-Encoding") != "" {
+		g.bypass = true
+		g.ResponseWriter.WriteHeader(code)
+		return
+	}
+	g.Header().Add("Vary", "Accept-Encoding")
+	g.Header().Set("Content-Encoding", "gzip")
+	g.Header().Del("Content-Length")
+	g.gw = gzip.NewWriter(g.ResponseWriter)
+	g.ResponseWriter.WriteHeader(code)
+}
+
+func (g *gzipResponseWriter) Write(p []byte) (int, error) {
+	if !g.wroteHeader {
+		g.WriteHeader(http.StatusOK)
+	}
+	if g.bypass || g.gw == nil {
+		return g.ResponseWriter.Write(p)
+	}
 	return g.gw.Write(p)
+}
+
+func (g *gzipResponseWriter) Flush() {
+	if g.gw != nil {
+		_ = g.gw.Flush()
+	}
+	if f, ok := g.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (g *gzipResponseWriter) Unwrap() http.ResponseWriter {
+	return g.ResponseWriter
 }
 
 func WithRecovery(logger Logger, next http.Handler) http.Handler {
@@ -37,6 +75,10 @@ func WithRecovery(logger Logger, next http.Handler) http.Handler {
 
 func WithGzip(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			next.ServeHTTP(w, r)
+			return
+		}
 		ae := r.Header.Get("Accept-Encoding")
 		if !strings.Contains(ae, "gzip") {
 			next.ServeHTTP(w, r)
@@ -49,11 +91,13 @@ func WithGzip(next http.Handler) http.Handler {
 			return
 		}
 
-		w.Header().Add("Vary", "Accept-Encoding")
-		w.Header().Set("Content-Encoding", "gzip")
-		gw := gzip.NewWriter(w)
-		defer func() { _ = gw.Close() }()
-		next.ServeHTTP(gzipResponseWriter{ResponseWriter: w, gw: gw}, r)
+		grw := &gzipResponseWriter{ResponseWriter: w}
+		defer func() {
+			if grw.gw != nil {
+				_ = grw.gw.Close()
+			}
+		}()
+		next.ServeHTTP(grw, r)
 	})
 }
 
@@ -104,17 +148,10 @@ func WithSecurity(config ConfigProvider, session SessionProvider, logger Logger,
 			w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
 
-		// Home/LAN mode: only trust direct TCP peer address.
+		// Home/LAN mode: only trust direct TCP peer address, except CF-Connecting-IP
+		// from a loopback Cloudflare Tunnel peer.
 		clientIP := getClientIP(r, false)
-
-		// For IP allowlist/blocklist, also check CF-Connecting-IP when behind Tunnel
-		realIPForFilter := clientIP
-		ip := net.ParseIP(clientIP)
-		if ip != nil && ip.IsLoopback() {
-			if cfIP := r.Header.Get("CF-Connecting-IP"); cfIP != "" {
-				realIPForFilter = cfIP
-			}
-		}
+		realIPForFilter := effectiveClientIP(r)
 
 		// Check IP whitelist/blacklist
 		if !isIPAllowed(realIPForFilter, cfg.Security.IPWhitelist, cfg.Security.IPBlacklist) {
@@ -269,7 +306,7 @@ func WithRateLimit(limiter *RateLimiter, next http.Handler) http.Handler {
 			return
 		}
 
-		ip := getClientIP(r, false)
+		ip := effectiveClientIP(r)
 		if !limiter.Allow(ip, rate, capacity) {
 			w.Header().Set("Retry-After", "30")
 			writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
@@ -290,6 +327,23 @@ func getClientIP(r *http.Request, _ bool) string {
 	}
 	// Fallback for addresses without port (e.g. some test environments)
 	return strings.Trim(ip, "[]")
+}
+
+// effectiveClientIP returns the peer IP, or a valid CF-Connecting-IP when the
+// direct peer is loopback (Cloudflare Tunnel), so IP filters, rate limiting,
+// and PIN brute-force protection operate per remote visitor rather than locking
+// all Tunnel users together under 127.0.0.1.
+func effectiveClientIP(r *http.Request) string {
+	clientIP := getClientIP(r, false)
+	ip := net.ParseIP(clientIP)
+	if ip != nil && ip.IsLoopback() {
+		if cfIP := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cfIP != "" {
+			if parsed := net.ParseIP(cfIP); parsed != nil {
+				return parsed.String()
+			}
+		}
+	}
+	return clientIP
 }
 
 // isIPAllowed checks if an IP is allowed based on whitelist and blacklist

@@ -89,7 +89,7 @@ func (h *Handler) HandlePIN(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	clientIP := getClientIP(r, false)
+	clientIP := effectiveClientIP(r)
 	if pinLocked(clientIP) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{
 			"valid":   false,

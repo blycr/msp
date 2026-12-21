@@ -44,7 +44,7 @@ func (h *Handler) HandleStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if shouldTranscode && h.processor.CheckFFmpeg() {
+	if shouldTranscode && h.processor.FFmpegAvailable() {
 		// HLS 转码（视频 seek/Range 支持）：?hls=1 创建会话并返回播放列表 URL；
 		// 失败时回退渐进式转码。
 		if r.URL.Query().Get("hls") == "1" && h.tryServeHLS(w, r, target) {

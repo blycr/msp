@@ -338,3 +338,23 @@ func TestCheckAndReload_EncodingChangeWarnOnly(t *testing.T) {
 		t.Errorf("encoding config not replaced after reload: %+v", enc)
 	}
 }
+
+func TestUpdateConfig_RollbackOnSaveError(t *testing.T) {
+	tmpDir := t.TempDir()
+	// Make cfgPath point beneath a regular file so atomic temp-file write fails.
+	blocker := filepath.Join(tmpDir, "not-a-dir")
+	if err := os.WriteFile(blocker, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := New(filepath.Join(blocker, "config.json"), nil)
+
+	err := s.UpdateConfig(func(cfg *config.Config) {
+		cfg.Port = 9123
+	})
+	if err == nil {
+		t.Fatal("expected error when saving config fails")
+	}
+	if got := s.Config().Port; got != 0 {
+		t.Errorf("expected in-memory config unchanged on save failure, got Port=%d", got)
+	}
+}

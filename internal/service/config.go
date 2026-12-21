@@ -100,7 +100,7 @@ func (s *ConfigService) GetConfigView() ConfigView {
 		LanIPs:           ips,
 		URLs:             urls,
 		NowUnix:          time.Now().Unix(),
-		FFmpegAvailable:  s.processor.CheckFFmpeg(),
+		FFmpegAvailable:  s.processor.FFmpegAvailable(),
 		FFprobeAvailable: s.processor.CheckFFprobe(),
 	}
 }

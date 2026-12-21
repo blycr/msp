@@ -150,10 +150,19 @@ func (h *Handler) HandleThumbnail(w http.ResponseWriter, r *http.Request) {
 }
 
 // generateThumbnail runs ffmpeg to extract a single frame at seekTime into
-// thumbPath. Returns the combined ffmpeg output and true on success.
+// a temp file and atomically renames it to thumbPath so concurrent readers or
+// interrupted runs never observe a truncated JPEG cache file.
 //
 //nolint:gosec // args derived from validated inputs
 func generateThumbnail(ctx context.Context, ffmpegPath, filePath, thumbPath, seekTime string) ([]byte, bool) {
+	tmpFile, err := os.CreateTemp(filepath.Dir(thumbPath), ".thumb_*.tmp.jpg")
+	if err != nil {
+		return []byte(err.Error()), false
+	}
+	tmpPath := tmpFile.Name()
+	_ = tmpFile.Close()
+	defer func() { _ = os.Remove(tmpPath) }()
+
 	cmd := exec.CommandContext(ctx, ffmpegPath,
 		"-ss", seekTime,
 		"-i", filePath,
@@ -161,11 +170,17 @@ func generateThumbnail(ctx context.Context, ffmpegPath, filePath, thumbPath, see
 		"-vf", "scale=320:-1",
 		"-q:v", "8",
 		"-y",
-		thumbPath,
+		tmpPath,
 	)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return output, false
+	}
+	if st, statErr := os.Stat(tmpPath); statErr != nil || st.Size() <= 0 {
+		return output, false
+	}
+	if err := os.Rename(tmpPath, thumbPath); err != nil {
+		return append(output, []byte("\n"+err.Error())...), false
 	}
 	return output, true
 }
@@ -200,7 +215,9 @@ func (h *Handler) StartPostScanWarmup(items []domain.MediaItem) {
 	thumbWarmup.mu.Unlock()
 
 	go h.pregenerateThumbnails(ctx, items)
-	go warmPageCache(ctx, items)
+	if os.Getenv("MSP_WARM_PAGE_CACHE") == "1" {
+		go warmPageCache(ctx, items)
+	}
 }
 
 // pregenerateThumbnails 逐个为缺少缓存文件的视频/图片生成缩略图。复用与

@@ -104,7 +104,7 @@ func (mp *MediaProcessor) StartHLSStream(inputPath string, opts TranscodeOptions
 	mp.transcode.active[cmd] = struct{}{}
 	mp.transcode.mu.Unlock()
 
-	var stderr strings.Builder
+	var stderr tailBuffer
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
 		mp.removeProcess(cmd)
@@ -130,9 +130,12 @@ func (mp *MediaProcessor) StartHLSStream(inputPath string, opts TranscodeOptions
 	// Release the transcode slot and active-map entry when ffmpeg exits
 	// (naturally, on cancel, or via KillAllTranscodeProcesses).
 	go func() {
-		_ = cmd.Wait()
+		waitErr := cmd.Wait()
 		mp.removeProcess(cmd)
 		<-mp.transcode.limit
+		if waitErr != nil && ctx.Err() == nil {
+			slog.Warn("ffmpeg hls exited with error", "id", session.ID, "err", waitErr, "stderr", strings.TrimSpace(stderr.String()))
+		}
 	}()
 
 	slog.Info("HLS session started", "id", session.ID, "input", inputPath, "dir", dir)
@@ -265,4 +268,34 @@ func randomSessionID() string {
 		return fmt.Sprintf("%d", time.Now().UnixNano())
 	}
 	return hex.EncodeToString(b)
+}
+
+const maxStderrTailBytes = 8192
+
+// tailBuffer retains only the last maxStderrTailBytes written so long-lived
+// ffmpeg processes cannot grow memory unboundedly on warning/error spam.
+type tailBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(p) >= maxStderrTailBytes {
+		b.buf = append(b.buf[:0], p[len(p)-maxStderrTailBytes:]...)
+		return len(p), nil
+	}
+	if overflow := len(b.buf) + len(p) - maxStderrTailBytes; overflow > 0 {
+		copy(b.buf, b.buf[overflow:])
+		b.buf = b.buf[:len(b.buf)-overflow]
+	}
+	b.buf = append(b.buf, p...)
+	return len(p), nil
+}
+
+func (b *tailBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return string(b.buf)
 }

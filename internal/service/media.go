@@ -30,6 +30,11 @@ func (s *MediaService) GetOrBuildMediaCache(ctx context.Context, shares []domain
 	return s.cache.GetOrBuild(ctx, shares, blacklist, refresh, maxItems)
 }
 
+func (s *MediaService) GetOrBuildMediaCacheRaw(ctx context.Context, shares []domain.Share, blacklist config.BlacklistConfig, refresh bool) (domain.MediaResponse, []byte, string) {
+	maxItems := s.config.Config().MaxItems
+	return s.cache.GetOrBuildRaw(ctx, shares, blacklist, refresh, maxItems)
+}
+
 func (s *MediaService) InvalidateMediaCache() {
 	s.cache.Invalidate()
 }

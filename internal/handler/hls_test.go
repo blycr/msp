@@ -76,3 +76,25 @@ func TestHandleHLSUnknownSession(t *testing.T) {
 		t.Errorf("expected 404 for unknown session, got %d", w.Code)
 	}
 }
+
+func TestHandleHLSStopEndpoints(t *testing.T) {
+	h := newTestHandlerWithProcessor(t)
+
+	for _, tc := range []struct {
+		method string
+		path   string
+		want   int
+	}{
+		{http.MethodDelete, "/api/hls/doesnotexist", http.StatusNoContent},
+		{http.MethodPost, "/api/hls/doesnotexist/stop", http.StatusNoContent},
+		{http.MethodDelete, "/api/hls/doesnotexist/index.m3u8", http.StatusBadRequest},
+		{http.MethodDelete, "/api/hls/", http.StatusBadRequest},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		w := httptest.NewRecorder()
+		h.HandleHLS(w, req)
+		if w.Code != tc.want {
+			t.Errorf("%s %s: expected %d, got %d", tc.method, tc.path, tc.want, w.Code)
+		}
+	}
+}

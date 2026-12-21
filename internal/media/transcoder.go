@@ -119,19 +119,29 @@ func (mp *MediaProcessor) TranscodeStream(ctx context.Context, inputPath string,
 	args := []string{"-hide_banner", "-loglevel", "error"}
 
 	// 2. Smart argument selection
+	outFormat := opts.Format
 	if opts.Format == "mp3" || opts.Format == "aac" {
 		if opts.Offset > 0 {
 			args = append(args, "-ss", fmt.Sprintf("%f", opts.Offset))
 		}
 		args = append(args, "-i", inputPath)
 
-		if codec.AudioCodec == opts.Format {
+		switch {
+		case codec.AudioCodec == opts.Format:
 			args = append(args, "-acodec", "copy")
-		} else {
+		case opts.Format == "aac":
+			args = append(args, "-acodec", "aac")
+			if opts.Bitrate != "" {
+				args = append(args, "-b:a", opts.Bitrate)
+			}
+		default:
 			args = append(args, "-acodec", "libmp3lame")
 			if opts.Bitrate != "" {
 				args = append(args, "-b:a", opts.Bitrate)
 			}
+		}
+		if opts.Format == "aac" {
+			outFormat = "adts"
 		}
 	} else {
 		if codec.VideoCodec == "h264" {
@@ -163,7 +173,7 @@ func (mp *MediaProcessor) TranscodeStream(ctx context.Context, inputPath string,
 		}
 	}
 
-	args = append(args, "-f", opts.Format, "-map_metadata", "-1", "pipe:1")
+	args = append(args, "-f", outFormat, "-map_metadata", "-1", "pipe:1")
 
 	//nolint:gosec // Safe subprocess args
 	cmd := exec.CommandContext(ctx, ffmpegBin, args...)

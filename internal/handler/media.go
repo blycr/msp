@@ -1,12 +1,14 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"msp/internal/config"
 	"msp/internal/domain"
 )
 
@@ -53,14 +55,30 @@ func (h *Handler) HandleMedia(w http.ResponseWriter, r *http.Request) {
 		lastRefreshTime = time.Now()
 		refreshMu.Unlock()
 	}
-	resp, etag := h.media.GetOrBuildMediaCache(r.Context(), shares, blacklist, refresh)
+	var (
+		resp domain.MediaResponse
+		raw  []byte
+		etag string
+	)
+	type rawMediaCacheProvider interface {
+		GetOrBuildMediaCacheRaw(ctx context.Context, shares []domain.Share, blacklist config.BlacklistConfig, refresh bool) (domain.MediaResponse, []byte, string)
+	}
+	limit := parseLimitParam(r)
+	if limit <= 0 {
+		if rawProv, ok := h.media.(rawMediaCacheProvider); ok {
+			resp, raw, etag = rawProv.GetOrBuildMediaCacheRaw(r.Context(), shares, blacklist, refresh)
+		} else {
+			resp, etag = h.media.GetOrBuildMediaCache(r.Context(), shares, blacklist, refresh)
+		}
+	} else {
+		resp, etag = h.media.GetOrBuildMediaCache(r.Context(), shares, blacklist, refresh)
+	}
 
 	resp.VideosTotal = len(resp.Videos)
 	resp.AudiosTotal = len(resp.Audios)
 	resp.ImagesTotal = len(resp.Images)
 	resp.OthersTotal = len(resp.Others)
 
-	limit := parseLimitParam(r)
 	if applyLimit(&resp, limit) {
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, resp)
@@ -68,6 +86,17 @@ func (h *Handler) HandleMedia(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if writeNotModifiedIfMatch(w, r, etag, refresh) {
+		return
+	}
+	if len(raw) > 0 && !resp.Scanning {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		if w.Header().Get("Cache-Control") == "" {
+			w.Header().Set("Cache-Control", "private, max-age=0, must-revalidate")
+		}
+		w.WriteHeader(http.StatusOK)
+		//nolint:gosec // G705: pre-marshaled JSON bytes written with application/json Content-Type
+		_, _ = w.Write(raw)
+		_, _ = w.Write([]byte{'\n'})
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)

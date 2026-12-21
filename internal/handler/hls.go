@@ -28,25 +28,47 @@ func waitForFile(path string, timeout time.Duration) bool {
 	return false
 }
 
-// HandleHLS serves m3u8 playlists and TS segments for HLS transcode sessions:
+// HandleHLS serves m3u8 playlists and TS segments for HLS transcode sessions,
+// and allows stopping a session when switching media or closing the player:
 //
 //	GET /api/hls/<sessionID>/index.m3u8
 //	GET /api/hls/<sessionID>/seg_00000.ts
+//	DELETE /api/hls/<sessionID>
+//	POST /api/hls/<sessionID>/stop
 //
 // Sessions are created via GET /api/stream?id=...&transcode=1&hls=1.
 func (h *Handler) HandleHLS(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, "/api/hls/")
+	parts := strings.SplitN(rest, "/", 2)
+	sid := parts[0]
+	file := ""
+	if len(parts) == 2 {
+		file = parts[1]
+	}
+
+	if r.Method == http.MethodDelete || (r.Method == http.MethodPost && file == "stop") {
+		if sid == "" || (r.Method == http.MethodDelete && file != "") {
+			writeError(w, http.StatusBadRequest, "bad hls path")
+			return
+		}
+		if h.processor == nil {
+			writeError(w, http.StatusServiceUnavailable, "media processor unavailable")
+			return
+		}
+		h.processor.StopHLSSession(sid)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
 
-	rest := strings.TrimPrefix(r.URL.Path, "/api/hls/")
-	parts := strings.SplitN(rest, "/", 2)
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+	if sid == "" || file == "" {
 		writeError(w, http.StatusBadRequest, "bad hls path")
 		return
 	}
-	sid, file := parts[0], parts[1]
 
 	if h.processor == nil {
 		writeError(w, http.StatusServiceUnavailable, "media processor unavailable")

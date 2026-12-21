@@ -95,7 +95,11 @@ func (s *Server) LoadOrInitConfig() error {
 }
 
 func (s *Server) saveConfigLocked() error {
-	b, err := json.MarshalIndent(s.cfg, "", "  ")
+	return s.saveConfigStructLocked(s.cfg)
+}
+
+func (s *Server) saveConfigStructLocked(cfg config.Config) error {
+	b, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -105,6 +109,7 @@ func (s *Server) saveConfigLocked() error {
 		return err
 	}
 	if err := os.Rename(tmp, s.cfgPath); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
 	if st, err := os.Stat(s.cfgPath); err == nil {
@@ -122,15 +127,20 @@ func (s *Server) Config() config.Config {
 func (s *Server) UpdateConfig(fn func(*config.Config)) error {
 	s.mu.Lock()
 	old := s.cfg
-	fn(&s.cfg)
-	config.ApplyDefaults(&s.cfg)
-	config.SanitizeSecurity(&s.cfg)
-	err := s.saveConfigLocked()
+	candidate := s.cfg.Clone()
+	fn(&candidate)
+	config.ApplyDefaults(&candidate)
+	config.SanitizeSecurity(&candidate)
+	if err := s.saveConfigStructLocked(candidate); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	s.cfg = candidate
 	newCfg := s.cfg
 	s.mu.Unlock()
 
 	s.applyConfigDiff(old, newCfg)
-	return err
+	return nil
 }
 
 // applyConfigDiff applies side effects for a replaced configuration. It must
@@ -284,6 +294,10 @@ func (s *Server) PeekMediaETag() (string, bool) {
 
 func (s *Server) GetOrBuildMediaCache(ctx context.Context, shares []domain.Share, blacklist config.BlacklistConfig, refresh bool) (domain.MediaResponse, string) {
 	return s.MediaSvc.GetOrBuildMediaCache(ctx, shares, blacklist, refresh)
+}
+
+func (s *Server) GetOrBuildMediaCacheRaw(ctx context.Context, shares []domain.Share, blacklist config.BlacklistConfig, refresh bool) (domain.MediaResponse, []byte, string) {
+	return s.MediaSvc.GetOrBuildMediaCacheRaw(ctx, shares, blacklist, refresh)
 }
 
 func (s *Server) InvalidateMediaCache() {

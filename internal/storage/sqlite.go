@@ -103,6 +103,7 @@ func InitSQLite(dbPath string) (*SQLite, error) {
 	// Expression indexes for common sort/filter patterns.
 	db.Exec("CREATE INDEX IF NOT EXISTS idx_media_item_lower_name ON media_items(LOWER(name))")
 	db.Exec("CREATE INDEX IF NOT EXISTS idx_media_item_sort ON media_items(scan_id, kind, share_label, name)")
+	db.Exec("CREATE INDEX IF NOT EXISTS idx_media_item_sort_lower ON media_items(scan_id, kind, share_label, LOWER(name))")
 
 	return &SQLite{db: db}, nil
 }
