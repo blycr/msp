@@ -7,7 +7,7 @@ Thank you for your interest in contributing to MSP! We welcome contributions fro
 To contribute to this project, you will need:
 
 *   **Go**: Version 1.27 or higher.
-*   **bun**: Version 1.4.x or higher (frontend build).
+*   **bun**: Version 1.4+ (frontend build & tests).
 
 ## Getting Started
 
@@ -57,13 +57,11 @@ go test ./...
 # Run linting
 golangci-lint run
 
-# Run frontend tests locally — CI does not run these
+# Run frontend tests
 cd web && bun test
 ```
 
-CI runs the Go suite with the race detector, `go vet`, `golangci-lint`, and a build across every
-supported target. It does **not** run `bun test`, so a failing frontend test will not turn your PR
-red — run it yourself before pushing.
+All verification, cross-platform builds, and GitHub Releases run locally via `scripts/build.ps1` / `scripts/build.sh` and `scripts/release.ps1` (no GitHub Actions workflows).
 
 ## Code Style
 

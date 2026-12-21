@@ -28,15 +28,14 @@
   - 首屏未截断且未扫描时跳过冗余的二次全量 `/api/media` 拉取；
   - Service Worker `onNeedRefresh` 在音视频播放中延迟刷新，避免打断当前播放。
 - **依赖与工具链**：
-  - Go 工具链：`go.mod` 的 `go` 指令 `1.26.0` → `1.27.0` → **`1.27.5`**（同步 `Dockerfile` `golang:1.27-alpine` 与 CI `golangci-lint` `v2.16.0`）；
+  - Go 工具链：`go.mod` 的 `go` 指令 `1.26.0` → `1.27.0` → **`1.27.5`**（同步 `Dockerfile` `golang:1.27-alpine` 与本地 `golangci-lint` `v2.16.0`）；
   - Go 模块升级：`golang.org/x/crypto` v0.57.0 → v0.62.0、`golang.org/x/sys` v0.48.0 → v0.51.0、`golang.org/x/text` v0.42.0 → v0.45.0、`modernc.org/sqlite` v1.50.0 → v1.64.0、`modernc.org/libc` v1.72.1 → v1.83.3、`modernc.org/memory` v1.12.1 → v1.13.2、`github.com/ncruces/go-strftime` v1.1.0 → v1.2.2、`glebarez/go-sqlite` v1.22.0 → v1.23.0；
   - 前端依赖与打包：升级 `vite` 8.3.4 → **`8.4.5`**；移除 `web/public/assets/` 下手拷的 `hls.min.js`、`plyr.css`、`plyr.polyfilled.js`、`pinyin-pro.js`，改由 Bun 托管（`hls.js@^1.7.5`、`plyr@^3.8.5`、`pinyin-pro@^3.29.5`）并内联打包 `plyr.svg`（离线可用、不访问外部 CDN）；
-  - Docker 基础镜像：`oven/bun:1.3-alpine` → **`oven/bun:1.5-alpine`**、`alpine:3.24` → **`alpine:3.25`**；
-  - GitHub Actions 升级：`checkout@v7`、`cache@v6`、`upload-artifact@v7`、`download-artifact@v8`、`codecov-action@v7`、`golangci-lint-action@v10.0.0`、`action-gh-release@v3`，`bun-version: 1.5.0`。
-- **CI / 脚本 / 文档**：
-  - 修正发布时跳过重复构建的判断：给 `check.yml` 的 `workflow_call` 增加 `skip_build_check` 布尔输入，由 `release.yml` 显式传 `true`；
-  - `check.yml` 改为仅响应 `pull_request` 与 `workflow_call`（不再响应普通分支 `push`），`release.yml` 的 Bun 缓存键修正为 `web/bun.lock`；
-  - `scripts/ci-wait.ps1` 按 UTF-8 解码 `gh` 输出，修复中文提交标题破坏 JSON 解析；
+  - Docker 基础镜像：`oven/bun:1.3-alpine` → **`oven/bun:1.5-alpine`**、`alpine:3.24` → **`alpine:3.25`**。
+- **构建与发布（本地化）**：
+  - 移除 `.github/workflows/` 全部 GitHub Actions 工作流与 `scripts/ci-wait.ps1`，以及 `README.md` 失效的 Codecov 徽章；
+  - 新增 `scripts/release.ps1`：本地清理旧产物后调用 `scripts/build.ps1 -P release` 执行前端构建与 `bun test`、`go test`、`go vet`、`golangci-lint` 与 8 目标静态交叉编译，输出小写 `.sha256` 校验和并通过 `gh release create` 直接发布；
+  - `scripts/build.ps1` 补充 `bun install --frozen-lockfile`、`bun test` 与小写 SHA256 校验输出；
   - 收敛公开仓库文档范围，补充 `CONTRIBUTING.md` 构建说明并同步 `README.md`、`docs/README_CN.md`、`docs/API_REFERENCE.md`、`docs/CodeMap.md`。
 
 ### 修复

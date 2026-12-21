@@ -134,17 +134,14 @@ msp/
 │   ├── vite.config.js          # Vite 配置
 │   ├── embed.go                # 前端资源嵌入（go:embed）
 │   └── web_test.go             # 嵌入 FS 编译校验
-├── scripts/                    # 构建与 CI 辅助脚本
+├── scripts/                    # 构建与本地发布脚本
 │   ├── build-profiles.json     # 跨平台编译预设
 │   ├── dev.ps1 / dev.sh        # 开发服务器
-│   ├── build.ps1 / build.sh    # 生产构建
-│   ├── ci-wait.ps1             # GitHub Actions 状态轮询脚本
+│   ├── build.ps1 / build.sh    # 生产构建（前端 + 测试 + Lint + 跨平台打包）
+│   ├── release.ps1             # 本地全平台构建并发布 GitHub Release
 │   └── README.md / README_CN.md# 脚本说明文档
 ├── docs/                       # 文档
 │   └── release/                # 版本发布说明
-├── .github/workflows/          # CI/CD
-│   ├── check.yml               # PR 与 release 质量门禁
-│   └── release.yml             # 发布流程
 ├── config.example.json         # 配置示例
 ├── go.mod                      # Go 模块定义
 └── Dockerfile                  # 容器构建

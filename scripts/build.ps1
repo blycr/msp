@@ -250,7 +250,7 @@ function Build-Go {
 function Write-Checksum {
   param([string]$FilePath, [string]$ChecksumPath)
   $hash = Get-FileHash -Algorithm SHA256 -LiteralPath $FilePath
-  $line = ($hash.Hash + "  " + [System.IO.Path]::GetFileName($FilePath))
+  $line = ($hash.Hash.ToLowerInvariant() + "  " + [System.IO.Path]::GetFileName($FilePath))
   New-Dir ([System.IO.Path]::GetDirectoryName($ChecksumPath))
   $line | Out-File -FilePath $ChecksumPath -Encoding ascii
   Write-Log "Checksum: $ChecksumPath" 'INFO'
@@ -289,12 +289,17 @@ Invoke-Step 'Build Frontend' {
   try {
     if (-not (Test-Path 'node_modules')) {
       Write-Log 'Installing bun dependencies...' 'INFO'
-      bun install
+      bun install --frozen-lockfile
       if ($LASTEXITCODE -ne 0) { throw "bun install failed. exitCode=$LASTEXITCODE" }
     }
     Write-Log 'Building frontend...' 'INFO'
     bun run build
     if ($LASTEXITCODE -ne 0) { throw "bun run build failed. exitCode=$LASTEXITCODE" }
+    if (-not $SkipTests) {
+      Write-Log 'Running frontend tests...' 'INFO'
+      bun test
+      if ($LASTEXITCODE -ne 0) { throw "bun test failed. exitCode=$LASTEXITCODE" }
+    }
   }
   finally {
     Pop-Location
@@ -438,7 +443,7 @@ Invoke-Step 'Cross Build Artifacts' {
           if ($LASTEXITCODE -ne 0) { throw "go build failed for $Platform/$Arch" }
 
           $hash = Get-FileHash -Algorithm SHA256 -LiteralPath $OutPath
-          $line = $hash.Hash + '  ' + (Split-Path $OutPath -Leaf)
+          $line = $hash.Hash.ToLowerInvariant() + '  ' + (Split-Path $OutPath -Leaf)
           $chkDir = Split-Path $ChkPath -Parent
           if (-not (Test-Path $chkDir)) { New-Item -ItemType Directory -Force -Path $chkDir | Out-Null }
           $line | Out-File -FilePath $ChkPath -Encoding ascii
