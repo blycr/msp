@@ -6,9 +6,10 @@
       "description": "Compile all platforms and architectures"
     },
     "release": {
-      "platforms": ["linux", "macos", "windows", "arm"],
-      "architectures": ["x64", "arm64", "x86", "v7", "loong64"],
-      "description": "Release build (same as all)"
+      "platforms": ["linux", "macos", "windows"],
+      "architectures": ["x64", "arm64"],
+      "targets": ["linux/amd64", "linux/arm64", "darwin/arm64", "windows/amd64"],
+      "description": "Release build (mainstream 4 targets)"
     },
     "linux": {
       "platforms": ["linux"],

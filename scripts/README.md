@@ -44,8 +44,8 @@ Presets are predefined platform + architecture combinations managed in `build-pr
 
 | Preset | Description | Platforms | Architectures |
 |--------|-------------|-----------|---------------|
-| `all` | All platforms and architectures | linux, macos, windows, arm | x64, arm64, x86, v7, loong64 |
-| `release` | Release build (same as all) | linux, macos, windows, arm | x64, arm64, x86, v7, loong64 |
+| `all` | All platforms and architectures (8 targets) | linux, macos, windows, arm | x64, arm64, x86, v7, loong64 |
+| `release` | Release build (mainstream 4 targets) | linux/amd64, linux/arm64, darwin/arm64, windows/amd64 | — |
 | `linux` | Linux all architectures | linux | x64, arm64, v7, loong64 |
 | `macos` | macOS all architectures | macos | x64, arm64 |
 | `darwin` | macOS all architectures (alias) | macos | x64, arm64 |
@@ -123,26 +123,26 @@ chmod +x ./scripts/build.sh
 2.  **Frontend Build**
     - Checks for `bun`
     - Enters `web/` directory
-    - Runs `bun install` if `node_modules` is missing
+    - Runs `bun install --frozen-lockfile` if `node_modules` is missing
     - Runs `bun run build` to generate static assets
+    - Runs `bun test` (skippable via `-T`)
 
 3.  **Go Test** - skippable via `-T`
-    - Runs `go test -v ./...` from project root
+    - Runs `go test ./...` from project root
 
-4.  **Go Vet** - skippable via `-L`
-    - Runs `go vet ./...` for static analysis
+4.  **Lint (`golangci-lint` / `go vet`)** - skippable via `-L`
+    - Runs `golangci-lint run ./...` when installed (already enables `govet`)
+    - Falls back to `go vet ./...` only if `golangci-lint` is missing
 
-5.  **golangci-lint** - skippable via `-L`
-    - Runs full lint check if `golangci-lint` is installed
-    - Warns and continues if not installed
-
-6.  **Cross Build Artifacts**
-    - Sets `GOOS` and `GOARCH` based on target platform + architecture
+5.  **Cross Build Artifacts**
+    - Sets `GOOS` and `GOARCH` per target process (via `ProcessStartInfo` in PowerShell 7 `ForEach-Object -Parallel`)
     - Compiles with `go build -trimpath -ldflags="-s -w"` for optimized binaries
-    - **Concurrent builds**: Multiple targets are compiled in parallel (bash auto-detects CPU cores; PowerShell uses 4 parallel jobs)
+    - Writes lowercase `.sha256` checksums matching `sha256sum`
     - **Output structure**:
         - `bin/<platform>/<arch>/` — compiled binaries
         - `checksums/` — SHA256 checksum files
+
+Use `scripts/release.ps1 -Version vX.Y.Z` to publish the 4 mainstream release targets (skips tests/lint by default since they run before commit; pass `-Verify` to re-run them).
 
 ### Supported Build Targets
 

@@ -2,8 +2,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)][string]$Version,
-  [switch]$SkipTests,
-  [switch]$SkipLint,
+  [switch]$Verify,
   [switch]$DryRun,
   [switch]$Replace
 )
@@ -43,8 +42,7 @@ if (Test-Path -LiteralPath $chkRoot) { Remove-Item -LiteralPath $chkRoot -Recurs
 $env:MSP_VERSION = $tag
 try {
   $buildArgs = @('-NoProfile', '-File', (Join-Path $PSScriptRoot 'build.ps1'), '-P', 'release')
-  if ($SkipTests) { $buildArgs += '-T' }
-  if ($SkipLint) { $buildArgs += '-L' }
+  if (-not $Verify) { $buildArgs += @('-T', '-L') }
   & pwsh @buildArgs
   if ($LASTEXITCODE -ne 0) {
     throw "Local release build failed (exit $LASTEXITCODE)."
@@ -55,14 +53,10 @@ finally {
 }
 
 $expectedArtifacts = @(
-  @{ Bin = 'linux/amd64/msp-linux-amd64';       Chk = 'msp-linux-amd64.sha256' },
-  @{ Bin = 'linux/arm64/msp-linux-arm64';       Chk = 'msp-linux-arm64.sha256' },
-  @{ Bin = 'linux/arm/msp-linux-armv7';         Chk = 'msp-linux-armv7.sha256' },
-  @{ Bin = 'linux/loong64/msp-linux-loong64';   Chk = 'msp-linux-loong64.sha256' },
-  @{ Bin = 'darwin/amd64/msp-darwin-amd64';     Chk = 'msp-darwin-amd64.sha256' },
-  @{ Bin = 'darwin/arm64/msp-darwin-arm64';     Chk = 'msp-darwin-arm64.sha256' },
-  @{ Bin = 'windows/amd64/msp-windows-amd64.exe'; Chk = 'msp-windows-amd64.exe.sha256' },
-  @{ Bin = 'windows/386/msp-windows-386.exe';   Chk = 'msp-windows-386.exe.sha256' }
+  @{ Bin = 'linux/amd64/msp-linux-amd64';         Chk = 'msp-linux-amd64.sha256' },
+  @{ Bin = 'linux/arm64/msp-linux-arm64';         Chk = 'msp-linux-arm64.sha256' },
+  @{ Bin = 'darwin/arm64/msp-darwin-arm64';       Chk = 'msp-darwin-arm64.sha256' },
+  @{ Bin = 'windows/amd64/msp-windows-amd64.exe'; Chk = 'msp-windows-amd64.exe.sha256' }
 )
 
 $assetPaths = @()
@@ -99,10 +93,19 @@ else {
   if ($LASTEXITCODE -ne 0) { throw "Failed to create tag $tag" }
 }
 
-& git -C $root push origin main
-if ($LASTEXITCODE -ne 0) { throw 'Failed to push main' }
-& git -C $root push origin $tag
-if ($LASTEXITCODE -ne 0) { throw "Failed to push tag $tag" }
+$refsToPush = @()
+$originMainSha = (git -C $root rev-parse origin/main 2>$null)
+if ($LASTEXITCODE -ne 0 -or $originMainSha.Trim() -ne $headSha) {
+  $refsToPush += 'main'
+}
+$remoteTagLine = (git -C $root ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}" 2>$null)
+if (-not ($remoteTagLine -match [regex]::Escape($headSha))) {
+  $refsToPush += $tag
+}
+if ($refsToPush.Count -gt 0) {
+  & git -C $root push origin @refsToPush
+  if ($LASTEXITCODE -ne 0) { throw "Failed to push refs: $($refsToPush -join ', ')" }
+}
 
 & gh release view $tag *> $null
 $releaseExists = ($LASTEXITCODE -eq 0)
@@ -120,5 +123,8 @@ else {
   & gh release create $tag @assetPaths --title $tag --notes-file $notesPath --verify-tag
   if ($LASTEXITCODE -ne 0) { throw "Failed to create GitHub Release $tag" }
 }
+
+& gh release view $tag --json tagName,isDraft,isPrerelease,url,assets --jq '{tagName,isDraft,isPrerelease,url,assetCount:(.assets|length)}'
+if ($LASTEXITCODE -ne 0) { throw "Failed to verify published release $tag" }
 
 Write-Host "`nPublished GitHub Release $tag successfully." -ForegroundColor Green

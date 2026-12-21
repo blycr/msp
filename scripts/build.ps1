@@ -109,8 +109,8 @@ $lines = @'
     .\scripts\build.ps1 -P <name>
 
   Available Presets:
-    all        All platforms and architectures
-    release    Release build (same as all)
+    all        All platforms and architectures (8 targets)
+    release    Release build (linux/amd64, linux/arm64, darwin/arm64, windows/amd64)
     linux      Linux all architectures (amd64, arm64, armv7, loong64)
     macos      macOS all architectures (amd64, arm64)
     darwin     macOS all architectures (alias)
@@ -189,12 +189,20 @@ function Resolve-Preset {
   $p = $profiles.presets.$lower
   $script:Platforms = $p.platforms
   $script:Architectures = $p.architectures
+  if ($p.targets) {
+    $script:ExactTargets = @($p.targets | ForEach-Object { $_.ToLower() })
+  }
   if ($p.skipTests -and -not $SkipTests) { $script:SkipTests = [switch]$true }
   if ($p.skipLint -and -not $SkipLint) { $script:SkipLint = [switch]$true }
 
   Write-Log "Using preset: $lower ($($p.description))" 'INFO'
-  Write-Log "  Platforms: $($p.platforms -join ', ')" 'INFO'
-  Write-Log "  Architectures: $($p.architectures -join ', ')" 'INFO'
+  if ($script:ExactTargets) {
+    Write-Log "  Targets: $($script:ExactTargets -join ', ')" 'INFO'
+  }
+  else {
+    Write-Log "  Platforms: $($p.platforms -join ', ')" 'INFO'
+    Write-Log "  Architectures: $($p.architectures -join ', ')" 'INFO'
+  }
 }
 
 if ($Help) { Show-Help; exit 0 }
@@ -314,7 +322,7 @@ if (-not $SkipTests) {
       Remove-Item Env:GOARCH -ErrorAction SilentlyContinue
       Remove-Item Env:GOARM -ErrorAction SilentlyContinue
       Remove-Item Env:CGO_ENABLED -ErrorAction SilentlyContinue
-      & go test -v ./...
+      & go test ./...
       if ($LASTEXITCODE -ne 0) { throw "go test failed. exitCode=$LASTEXITCODE" }
     }
     finally {
@@ -324,19 +332,8 @@ if (-not $SkipTests) {
 }
 
 if (-not $SkipLint) {
-  Invoke-Step 'Run Go Vet' {
-    Push-Location $root
-    try {
-      & go vet ./...
-      if ($LASTEXITCODE -ne 0) { throw "go vet failed. exitCode=$LASTEXITCODE" }
-    }
-    finally {
-      Pop-Location
-    }
-  }
-
   if (Get-Command golangci-lint -ErrorAction SilentlyContinue) {
-    Invoke-Step 'Run golangci-lint' {
+    Invoke-Step 'Run golangci-lint (includes govet)' {
       Push-Location $root
       try {
         & golangci-lint run ./...
@@ -347,7 +344,17 @@ if (-not $SkipLint) {
       }
     }
   } else {
-    Write-Log 'golangci-lint not found, skipping lint check. Install from https://golangci-lint.run/' 'WARN'
+    Write-Log 'golangci-lint not found, falling back to go vet.' 'WARN'
+    Invoke-Step 'Run Go Vet' {
+      Push-Location $root
+      try {
+        & go vet ./...
+        if ($LASTEXITCODE -ne 0) { throw "go vet failed. exitCode=$LASTEXITCODE" }
+      }
+      finally {
+        Pop-Location
+      }
+    }
   }
 }
 
@@ -375,7 +382,10 @@ Invoke-Step 'Cross Build Artifacts' {
     $goarm = $cfg.GOARM
 
     $shouldBuild = $false
-    if ($platform -eq 'linux' -and $arch -eq 'amd64') {
+    if ($script:ExactTargets) {
+      $shouldBuild = $script:ExactTargets -contains ("$platform/$arch".ToLower())
+    }
+    elseif ($platform -eq 'linux' -and $arch -eq 'amd64') {
       $shouldBuild = (ShouldBuild 'linux' 'amd64') -or (ShouldBuild 'linux' 'x64')
     }
     elseif ($platform -eq 'linux' -and $arch -eq 'arm64') {
@@ -416,61 +426,56 @@ Invoke-Step 'Cross Build Artifacts' {
     return
   }
 
-  $maxParallel = 4
-  Write-Log "Building $($buildItems.Count) target(s) with up to $maxParallel parallel jobs" 'INFO'
+  $maxParallel = [Math]::Min($buildItems.Count, [Math]::Max(2, [Environment]::ProcessorCount))
+  Write-Log "Building $($buildItems.Count) target(s) in parallel (throttle=$maxParallel)" 'INFO'
 
-  # 使用 Start-Job 分批并发，兼容 PowerShell 5.1 和 7+
-  for ($i = 0; $i -lt $buildItems.Count; $i += $maxParallel) {
-    $end = [Math]::Min($i + $maxParallel - 1, $buildItems.Count - 1)
-    $batch = $buildItems[$i..$end]
-    $jobs = @()
+  $goExe = (Get-Command go).Source
+  $results = $buildItems | ForEach-Object -ThrottleLimit $maxParallel -Parallel {
+    $item = $_
+    $dir = Split-Path $item.OutPath -Parent
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
 
-    foreach ($item in $batch) {
-      $sb = {
-        param($Root, $Platform, $Arch, $OutPath, $ChkPath, $GOARM, $Ldflags)
-        $env:GOOS = $Platform
-        $env:GOARCH = $Arch
-        $env:CGO_ENABLED = '0'
-        if ($GOARM) { $env:GOARM = $GOARM }
-        else { Remove-Item Env:GOARM -ErrorAction SilentlyContinue }
-
-        Push-Location $Root
-        try {
-          $dir = Split-Path $OutPath -Parent
-          if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
-
-          & go build -trimpath -ldflags $Ldflags -o $OutPath ./cmd/msp
-          if ($LASTEXITCODE -ne 0) { throw "go build failed for $Platform/$Arch" }
-
-          $hash = Get-FileHash -Algorithm SHA256 -LiteralPath $OutPath
-          $line = $hash.Hash.ToLowerInvariant() + '  ' + (Split-Path $OutPath -Leaf)
-          $chkDir = Split-Path $ChkPath -Parent
-          if (-not (Test-Path $chkDir)) { New-Item -ItemType Directory -Force -Path $chkDir | Out-Null }
-          $line | Out-File -FilePath $ChkPath -Encoding ascii
-
-          "OK:$Platform/$Arch"
-        }
-        finally {
-          Pop-Location
-        }
-      }
-      $job = Start-Job -ScriptBlock $sb -ArgumentList $root, $item.Platform, $item.Arch, $item.OutPath, $item.ChkPath, $item.GOARM, $script:MspLdflags
-      $jobs += $job
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $using:goExe
+    $psi.WorkingDirectory = $using:root
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.UseShellExecute = $false
+    $psi.ArgumentList.Add('build')
+    $psi.ArgumentList.Add('-trimpath')
+    $psi.ArgumentList.Add('-ldflags')
+    $psi.ArgumentList.Add($using:script:MspLdflags)
+    $psi.ArgumentList.Add('-o')
+    $psi.ArgumentList.Add($item.OutPath)
+    $psi.ArgumentList.Add('./cmd/msp')
+    $psi.Environment['GOOS'] = $item.Platform
+    $psi.Environment['GOARCH'] = $item.Arch
+    $psi.Environment['CGO_ENABLED'] = '0'
+    if ($item.GOARM) {
+      $psi.Environment['GOARM'] = $item.GOARM
+    } else {
+      [void]$psi.Environment.Remove('GOARM')
     }
 
-    $jobs | Wait-Job
-    foreach ($job in $jobs) {
-      if ($job.State -eq 'Failed') {
-        $err = $job.ChildJobs[0].JobStateInfo.Reason.Message
-        $jobs | Remove-Job -Force -ErrorAction SilentlyContinue
-        throw "Build failed: $err"
-      }
-      $result = Receive-Job -Job $job
-      if ($result -match '^OK:') {
-        Write-Log "Built: $($result -replace '^OK:','')" 'SUCCESS'
-      }
-      Remove-Job -Job $job
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $stdout = $proc.StandardOutput.ReadToEnd()
+    $stderr = $proc.StandardError.ReadToEnd()
+    $proc.WaitForExit()
+    if ($proc.ExitCode -ne 0) {
+      throw "go build failed for $($item.Platform)/$($item.Arch) (exit $($proc.ExitCode)): $($stderr.Trim()) $($stdout.Trim())"
     }
+
+    $hash = Get-FileHash -Algorithm SHA256 -LiteralPath $item.OutPath
+    $line = $hash.Hash.ToLowerInvariant() + '  ' + (Split-Path $item.OutPath -Leaf)
+    $chkDir = Split-Path $item.ChkPath -Parent
+    if (-not (Test-Path -LiteralPath $chkDir)) { New-Item -ItemType Directory -Force -Path $chkDir | Out-Null }
+    $line | Out-File -FilePath $item.ChkPath -Encoding ascii
+
+    "$($item.Platform)/$($item.Arch)"
+  }
+
+  foreach ($r in $results) {
+    Write-Log "Built: $r" 'SUCCESS'
   }
 }
 

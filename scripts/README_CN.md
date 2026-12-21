@@ -44,8 +44,8 @@
 
 | 预设名称 | 说明 | 平台 | 架构 |
 |----------|------|------|------|
-| `all` | 全量编译所有平台和架构 | linux, macos, windows, arm | x64, arm64, x86, v7, loong64 |
-| `release` | 发布构建（等同于 all） | linux, macos, windows, arm | x64, arm64, x86, v7, loong64 |
+| `all` | 全量编译所有平台和架构（8 目标） | linux, macos, windows, arm | x64, arm64, x86, v7, loong64 |
+| `release` | 发布构建（主力 4 目标） | linux/amd64, linux/arm64, darwin/arm64, windows/amd64 | — |
 | `linux` | Linux 全架构 | linux | x64, arm64, v7, loong64 |
 | `macos` | macOS 全架构 | macos | x64, arm64 |
 | `darwin` | macOS 全架构（别名） | macos | x64, arm64 |
@@ -123,26 +123,26 @@ chmod +x ./scripts/build.sh
 2.  **Frontend Build (前端构建)**
     - 检查 `bun` 是否安装
     - 进入 `web` 目录
-    - 检查 `node_modules`，不存在则执行 `bun install`
+    - 检查 `node_modules`，不存在则执行 `bun install --frozen-lockfile`
     - 执行 `bun run build` 生成静态资源
+    - 执行 `bun test`（可通过 `-T` 跳过）
 
 3.  **Go Test (后端测试)** - 可通过 `-T` 跳过
-    - 在项目根目录执行 `go test -v ./...` 运行所有 Go 单元测试
+    - 在项目根目录执行 `go test ./...` 运行所有 Go 单元测试
 
-4.  **Go Vet (静态分析)** - 可通过 `-L` 跳过
-    - 执行 `go vet ./...` 进行静态代码分析
+4.  **Lint (`golangci-lint` / `go vet`)** - 可通过 `-L` 跳过
+    - 已安装 `golangci-lint` 时直接执行完整检查（已启用 `govet`，不再重复跑 `go vet`）
+    - 未安装时回退执行 `go vet ./...`
 
-5.  **golangci-lint (代码检查)** - 可通过 `-L` 跳过
-    - 如果安装了 `golangci-lint`，执行完整代码检查
-    - 未安装时会发出警告但继续构建
-
-6.  **Cross Build Artifacts (跨平台交叉编译)**
-    - 根据指定的 `Platforms` 和 `Architectures` 组合，设置 `GOOS` 和 `GOARCH` 环境变量
+5.  **Cross Build Artifacts (跨平台交叉编译)**
+    - PowerShell 7 通过 `ForEach-Object -Parallel` + 独立进程 `ProcessStartInfo` 并发编译，无批次屏障、无子 `pwsh` 启动开销
     - 使用 `go build -trimpath -ldflags="-s -w"` 编译优化后的二进制文件
-    - **并发构建**: 多个目标平台同时并行编译（Bash 自动检测 CPU 核心数；PowerShell 默认 4 个并行任务）
+    - 输出小写 `.sha256` 校验和文件（与 `sha256sum` 对齐）
     - **输出结构**:
         - `bin/<platform>/<arch>/` : 存放最终的二进制可执行文件
         - `checksums/` : 存放构建产物的 SHA256 校验和文件
+
+发布时运行 `pwsh -NoProfile -File scripts/release.ps1 -Version vX.Y.Z`（默认跳过提交前已通过的测试/Lint，传 `-Verify` 可强制重跑），自动上传主力 4 平台共 8 个产物并核验发布状态。
 
 ### 支持的构建目标
 
