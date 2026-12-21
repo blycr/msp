@@ -1,7 +1,7 @@
-import { state, el } from '../state.js';
+import { state, el, LS } from '../state.js';
 import { t } from '../i18n.js';
-import { logRemote } from '../api.js';
-import { getCfg, playlistFolderKey } from '../utils.js';
+import { gpSet, logRemote } from '../api.js';
+import { compareNames, getCfg, playlistFolderKey } from '../utils.js';
 import { bus } from '../eventbus.js';
 
 export function navLabelsForKind(kind) {
@@ -49,6 +49,7 @@ export function playAtIndex(i, autoplay, user) {
 
   state.playlist.playIndex = playIndex;
   state.playlist.index = actualIndex;
+  persistPlaylist();
   bus.emit('playlist:updated');
   updateNavButtons();
   bus.emit('play:request', items[actualIndex], { fromPlaylist: true, autoplay: !!autoplay, user: !!user, autoSwitch: true });
@@ -148,7 +149,7 @@ export function buildPlaylist(item, kind, shuffle = null) {
     items = items.filter(x => x.shareLabel === item.shareLabel);
   }
 
-  items.sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "zh", { numeric: true, sensitivity: "base" }));
+  items.sort((a, b) => compareNames(a.name, b.name));
 
   const index = items.findIndex(x => x.id === item.id);
   if (index < 0) return { items: [], index: -1, playOrder: [], playIndex: -1 };
@@ -202,12 +203,23 @@ export function rebuildPlayOrderFromCurrent(shuffle) {
   pl.playOrder = newOrder;
 }
 
+function persistPlaylist() {
+  if (state.playlist.items.length > 0) {
+    gpSet(LS.playlist, JSON.stringify({
+      kind: state.playlist.kind,
+      index: state.playlist.index,
+      ids: state.playlist.items.map(x => x.id),
+    }));
+  }
+}
+
 export function setPlaylist(kind, items, index, playOrder = null, playIndex = -1) {
   state.playlist.kind = kind;
   state.playlist.items = Array.isArray(items) ? items : [];
   state.playlist.index = Number.isFinite(index) ? index : -1;
   state.playlist.playOrder = Array.isArray(playOrder) ? playOrder : [];
   state.playlist.playIndex = Number.isFinite(playIndex) ? playIndex : -1;
+  persistPlaylist();
   updateNavButtons();
   updateNavLabels();
   logRemote("info", `Playlist updated: kind=${kind} count=${items?.length} index=${index} playIndex=${playIndex}`);

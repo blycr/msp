@@ -1,7 +1,7 @@
 import { state, el, LS } from '../state.js';
 import { bus } from '../eventbus.js';
 import { t } from '../i18n.js';
-import { gpGet, logRemote, probeItem, probeText, rememberEnabled, getProgress, startHlsSession } from '../api.js';
+import { gpGet, logRemote, probeItem, probeText, rememberEnabled, getProgress, startHlsSession, stopHlsSession } from '../api.js';
 import { canPlayMedia, streamUrl, formatName, formatBytes, formatTime, getCfg } from '../utils.js';
 import { resetLyrics, renderLyrics, parseLrc, updateLyricsByTime } from '../lyrics.js';
 import { setPlaylist, updateNavLabels, playNext, buildPlaylist, generatePlayOrder } from '../playlist.js';
@@ -11,6 +11,15 @@ import { saveProgress } from './seek.js';
 import { setupAudioTrackHandling } from './audio-track.js';
 
 let currentBlobUrl = null;
+
+function escapeHtml(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 function revokeCurrentBlob() {
   if (currentBlobUrl) {
@@ -119,17 +128,17 @@ export async function playItem(item, opts) {
         if (!u) return u;
         return u.startsWith("/") ? (base + u) : u;
       };
-      const src = toAbs(streamUrl(item.id));
+      const src = escapeHtml(toAbs(streamUrl(item.id)));
       const tr = subsForOpen.map(s => {
-        const label = s.label || t("label_subtitle");
-        const lang = s.lang || "zh";
-        const tsrc = toAbs(s.src || streamUrl(s.id));
+        const label = escapeHtml(s.label || t("label_subtitle"));
+        const lang = escapeHtml(s.lang || "zh");
+        const tsrc = escapeHtml(toAbs(s.src || streamUrl(s.id)));
         const def = s.default ? " default" : "";
         return `<track kind="subtitles" label="${label}" srclang="${lang}" src="${tsrc}"${def}>`;
       }).join("");
       const html =
         `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
-        `<title>${formatName(item)}</title>` +
+        `<title>${escapeHtml(formatName(item))}</title>` +
         `<style>html,body{height:100%;margin:0;background:#000}body{display:flex;align-items:center;justify-content:center}` +
         `video{max-width:100%;max-height:100vh;background:#000}</style></head>` +
         `<body><video controls preload="metadata" src="${src}">${tr}</video></body></html>`;
@@ -337,44 +346,54 @@ export async function playItem(item, opts) {
 
         try {
           const switchPlayback = await getPlaybackUrl(item);
-          if (token !== state.selectionToken) return;
+          if (token !== state.selectionToken) {
+            state.isSwitchingMedia = false;
+            return;
+          }
+
+          const forceCaptions = () => {
+            try {
+              if (state.plyr?.captions) {
+                state.plyr.currentTrack = 0;
+                state.plyr.captions.active = true;
+              }
+              const tt = video.textTracks;
+              if (tt && tt.length > 0) {
+                for (let i = 0; i < tt.length; i++) tt[i].mode = "disabled";
+                tt[0].mode = "showing";
+              }
+            } catch (e) { }
+          };
+
+          const finishSwitch = () => {
+            if (token !== state.selectionToken) return;
+            if (options.autoplay && state.plyr) {
+              state.plyr.play().catch(() => { });
+            }
+            forceCaptions();
+            state.plyr?.on("ended", onMediaEnded);
+            state.isSwitchingMedia = false;
+          };
 
           if (switchPlayback.url.includes("/api/hls/")) {
-            // HLS 切换：Plyr source API 不适用于 hls.js，元素级 attach
+            // HLS 切换：Plyr source API 不适用于 hls.js，由 MANIFEST_PARSED 回调触发完成
             setTracks(video, subs);
-            applySource(video, switchPlayback.url, true);
             try { video.currentTime = 0; } catch (e) { }
-            const forceCaptionsHLS = () => {
-              try {
-                if (state.plyr.captions) {
-                  state.plyr.currentTrack = 0;
-                  state.plyr.captions.active = true;
-                }
-                const tt = video.textTracks;
-                if (tt && tt.length > 0) {
-                  for (let i = 0; i < tt.length; i++) tt[i].mode = "disabled";
-                  tt[0].mode = "showing";
-                }
-              } catch (e) { }
-            };
-            if (options.autoplay) {
-              setTimeout(() => {
-                if (state.plyr) state.plyr.play().catch(() => { });
-                forceCaptionsHLS();
-                state.plyr.on("ended", onMediaEnded);
-                state.isSwitchingMedia = false;
-              }, 150);
-            } else {
-              setTimeout(() => {
-                forceCaptionsHLS();
-                state.plyr.on("ended", onMediaEnded);
-                state.isSwitchingMedia = false;
-              }, 150);
-            }
+            applySource(video, switchPlayback.url, true, finishSwitch);
             updateFitBtnFromVideo(video);
             return;
           }
 
+          if (state.hls) {
+            try { state.hls.destroy(); } catch { }
+            state.hls = null;
+          }
+          if (state.hlsSessionId) {
+            stopHlsSession(state.hlsSessionId);
+            state.hlsSessionId = null;
+          }
+
+          state.plyr.once("ready", finishSwitch);
           state.plyr.source = {
             type: "video",
             title: item.name || "",
@@ -390,39 +409,12 @@ export async function playItem(item, opts) {
           };
 
           try { video.currentTime = 0; } catch (e) { }
-
-          const forceCaptions = () => {
-            try {
-              if (state.plyr.captions) {
-                state.plyr.currentTrack = 0;
-                state.plyr.captions.active = true;
-              }
-              const tt = video.textTracks;
-              if (tt && tt.length > 0) {
-                for (let i = 0; i < tt.length; i++) tt[i].mode = "disabled";
-                tt[0].mode = "showing";
-              }
-            } catch (e) { }
-          };
-
-          if (options.autoplay) {
-            setTimeout(() => {
-              if (state.plyr) state.plyr.play().catch(() => { });
-              forceCaptions();
-              state.plyr.on("ended", onMediaEnded);
-              state.isSwitchingMedia = false;
-            }, 150);
-          } else {
-            setTimeout(() => {
-              forceCaptions();
-              state.plyr.on("ended", onMediaEnded);
-              state.isSwitchingMedia = false;
-            }, 150);
-          }
         } catch (e) {
           console.error("Plyr source switch failed", e);
-          state.plyr.on("ended", onMediaEnded);
-          state.isSwitchingMedia = false;
+          if (token === state.selectionToken) {
+            state.plyr.on("ended", onMediaEnded);
+            state.isSwitchingMedia = false;
+          }
         }
 
         updateFitBtnFromVideo(video);
@@ -430,7 +422,10 @@ export async function playItem(item, opts) {
       } else {
         state.isSwitchingMedia = true;
         const switchPlayback = await getPlaybackUrl(item);
-        if (token !== state.selectionToken) return;
+        if (token !== state.selectionToken) {
+          state.isSwitchingMedia = false;
+          return;
+        }
         video.addEventListener('canplay', () => {
           bus.emit('transcode:status', null);
         }, { once: true });
@@ -438,14 +433,22 @@ export async function playItem(item, opts) {
         if (switchPlayback.url.includes("/api/hls/")) {
           applySource(video, switchPlayback.url, true);
         } else {
+          if (state.hls) {
+            try { state.hls.destroy(); } catch { }
+            state.hls = null;
+          }
+          if (state.hlsSessionId) {
+            stopHlsSession(state.hlsSessionId);
+            state.hlsSessionId = null;
+          }
           video.src = switchPlayback.url;
           try { video.load(); } catch { }
         }
         if (options.autoplay) {
           video.play().then(() => {
-            state.isSwitchingMedia = false;
+            if (token === state.selectionToken) state.isSwitchingMedia = false;
           }).catch(() => {
-            state.isSwitchingMedia = false;
+            if (token === state.selectionToken) state.isSwitchingMedia = false;
           });
         } else {
           state.isSwitchingMedia = false;

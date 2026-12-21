@@ -81,8 +81,15 @@ function playFileRow(row) {
 }
 
 function navigateFolderUp() {
-  const parts = (state.currentFolder || '').split('/');
-  state.currentFolder = parts.length <= 1 ? null : parts.slice(0, -1).join('/');
+  const cur = state.currentFolder || '';
+  const labels = (state.config?.shares || []).map(s => s.label).filter(Boolean);
+  if (!cur || labels.includes(cur)) {
+    state.currentFolder = null;
+    renderList();
+    return;
+  }
+  const idx = cur.lastIndexOf('/');
+  state.currentFolder = idx <= 0 ? null : cur.slice(0, idx);
   renderList();
 }
 

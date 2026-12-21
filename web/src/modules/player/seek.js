@@ -1,5 +1,5 @@
 import { state, el, LS } from '../state.js';
-import { gpGet, gpSet, logRemote, reportProgress, getProgress, rememberEnabled } from '../api.js';
+import { gpGet, gpSet, reportProgress, getProgress, rememberEnabled } from '../api.js';
 
 export function getActiveMedia() {
   const kind = state.current?.kind;
@@ -26,21 +26,10 @@ export function saveProgress(kind, id, t) {
     gpSet(LS.imageLastID, id);
   }
 
-  if (state.playlist && state.playlist.items && state.playlist.items.length > 0) {
-    const plData = {
-      kind: state.playlist.kind,
-      index: state.playlist.index,
-      ids: state.playlist.items.map(x => x.id),
-    };
-    gpSet(LS.playlist, JSON.stringify(plData));
-  }
-
   const act = getActiveMedia();
   if (act && act.el && act.el.volume !== undefined) {
     gpSet(LS.volume, String(act.el.volume));
   }
-
-  logRemote("info", `Playback progress saved: kind=${kind} id=${id} time=${t}`);
 }
 
 export function hasResumeCandidate() {

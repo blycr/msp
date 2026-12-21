@@ -120,6 +120,27 @@ export async function startHlsSession(id, start) {
   }
 }
 
+export function hlsSessionIdFromUrl(url) {
+  const m = String(url || "").match(/\/api\/hls\/([^/]+)\//);
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
+export function stopHlsSession(sessionId, beacon = false) {
+  if (!sessionId) return;
+  const sid = encodeURIComponent(sessionId);
+  if (beacon && typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+    try {
+      navigator.sendBeacon(`/api/hls/${sid}/stop`);
+      return;
+    } catch { }
+  }
+  fetch(`/api/hls/${sid}`, {
+    method: "DELETE",
+    credentials: "include",
+    keepalive: true,
+  }).catch(() => { });
+}
+
 
 let progressBatchQueue = {};
 let progressBatchTimer = 0;

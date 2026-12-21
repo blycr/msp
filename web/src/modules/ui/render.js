@@ -253,6 +253,13 @@ function syncListPager(box, totalPages) {
   updatePager(listPager.el, { page: state.listPage, totalPages });
 }
 
+function escapeAttrVal(v) {
+  const s = String(v || '');
+  return typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+    ? CSS.escape(s)
+    : s.replace(/["\\]/g, '\\$&');
+}
+
 // —— 播放中 active 行切换：只翻转新旧两行的 class，不做全量渲染。——
 let lastActiveId = null;
 
@@ -260,11 +267,11 @@ bus.on('player:current', (item) => {
   const box = el('list');
   if (!box) return;
   if (lastActiveId && lastActiveId !== item?.id) {
-    box.querySelector(`[data-id="${lastActiveId}"]`)?.classList.remove('item--active');
+    box.querySelector(`[data-id="${escapeAttrVal(lastActiveId)}"]`)?.classList.remove('item--active');
   }
   lastActiveId = item?.id || null;
   if (lastActiveId) {
-    box.querySelector(`[data-id="${lastActiveId}"]`)?.classList.add('item--active');
+    box.querySelector(`[data-id="${escapeAttrVal(lastActiveId)}"]`)?.classList.add('item--active');
   }
 });
 
@@ -399,13 +406,8 @@ export function renderList() {
 }
 
 function renderFolderView(box, hint) {
-  const allItems = [
-    ...(state.media?.videos || []),
-    ...(state.media?.audios || []),
-    ...(state.media?.images || []),
-    ...(state.media?.others || []),
-  ];
-  const { folders, files } = getFolderContents(allItems, state.currentFolder);
+  const pool = sortFiles(filterFiles(currentList()));
+  const { folders, files } = getFolderContents(pool, state.currentFolder);
   rowItemsById = new Map(files.map(x => [x.id, x]));
 
   if (state.currentFolder) {

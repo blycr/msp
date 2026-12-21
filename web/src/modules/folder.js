@@ -2,53 +2,62 @@
  * 从扁平的 MediaItem 列表中提取文件夹树。
  */
 
+function splitFolderPath(items, currentFolder) {
+  const labels = [...new Set(items.map(i => i.shareLabel).filter(Boolean))].sort((a, b) => b.length - a.length);
+  for (const label of labels) {
+    if (currentFolder === label) {
+      return { shareLabel: label, subPath: '' };
+    }
+    if (currentFolder.startsWith(label + '/')) {
+      return { shareLabel: label, subPath: currentFolder.slice(label.length + 1) };
+    }
+  }
+  const parts = currentFolder.split('/');
+  return { shareLabel: parts[0], subPath: parts.slice(1).join('/') };
+}
+
 export function getFolderContents(items, currentFolder) {
   if (!currentFolder) {
-    const labels = new Set(items.map(i => i.shareLabel).filter(Boolean));
+    const counts = new Map();
+    for (const item of items) {
+      if (!item.shareLabel) continue;
+      counts.set(item.shareLabel, (counts.get(item.shareLabel) || 0) + 1);
+    }
     return {
-      folders: [...labels].sort().map(l => ({
+      folders: [...counts.keys()].sort().map(l => ({
         name: l,
         path: l,
-        count: items.filter(i => i.shareLabel === l).length,
+        count: counts.get(l) || 0,
       })),
       files: [],
     };
   }
 
-  const parts = currentFolder.split('/');
-  const shareLabel = parts[0];
-  const subPath = parts.slice(1).join('/');
-
-  const shareItems = items.filter(i => i.shareLabel === shareLabel);
-
-  const folderSet = new Set();
+  const { shareLabel, subPath } = splitFolderPath(items, currentFolder);
+  const folderCounts = new Map();
   const files = [];
 
-  for (const item of shareItems) {
+  for (const item of items) {
+    if (item.shareLabel !== shareLabel) continue;
     const rel = item.relPath || item.name;
-    if (!subPath) {
-      const slash = rel.indexOf('/');
-      if (slash > 0) {
-        folderSet.add(rel.substring(0, slash));
-      } else {
-        files.push(item);
-      }
-    } else {
+    let rest = rel;
+    if (subPath) {
       if (!rel.startsWith(subPath + '/')) continue;
-      const rest = rel.substring(subPath.length + 1);
-      const slash = rest.indexOf('/');
-      if (slash > 0) {
-        folderSet.add(rest.substring(0, slash));
-      } else {
-        files.push(item);
-      }
+      rest = rel.substring(subPath.length + 1);
+    }
+    const slash = rest.indexOf('/');
+    if (slash > 0) {
+      const folderName = rest.substring(0, slash);
+      folderCounts.set(folderName, (folderCounts.get(folderName) || 0) + 1);
+    } else {
+      files.push(item);
     }
   }
 
-  const folders = [...folderSet].sort().map(name => ({
+  const folders = [...folderCounts.keys()].sort().map(name => ({
     name,
     path: currentFolder + '/' + name,
-    count: 0,
+    count: folderCounts.get(name) || 0,
   }));
 
   return { folders, files };

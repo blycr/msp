@@ -1,7 +1,7 @@
 import { registerSW } from 'virtual:pwa-register';
 import { state, el, lsSet, LS, lsGet } from './state.js';
 import { t, initLang } from './i18n.js';
-import { apiGet, apiRetry, loadPrefs, loadFavorites, rememberEnabled } from './api.js';
+import { apiGet, apiRetry, loadPrefs, loadFavorites, rememberEnabled, stopHlsSession } from './api.js';
 import { hideAllMedia, bindGlobalHotkeys, resumeLast, saveProgress } from './player.js';
 import { initTheme } from './theme.js';
 import { bindPinDialog, checkPinRequired, showPinDialog } from './pin.js';
@@ -104,15 +104,37 @@ function startMediaPolling() {
   }, 1500);
 }
 
+let pendingSwReload = false;
+
+function isMediaActivelyPlaying() {
+  const v = el("videoEl");
+  const a = el("audioEl");
+  return (v && !v.paused && !v.ended) || (a && !a.paused && !a.ended);
+}
+
 export async function boot() {
   if ('serviceWorker' in navigator) {
     // eslint-disable-next-line
     registerSW({
       immediate: true,
       onNeedRefresh() {
+        if (isMediaActivelyPlaying()) {
+          pendingSwReload = true;
+          return;
+        }
         window.location.reload();
       },
     });
+    const flushPendingReload = () => {
+      if (pendingSwReload && !isMediaActivelyPlaying()) {
+        pendingSwReload = false;
+        window.location.reload();
+      }
+    };
+    el("videoEl")?.addEventListener("pause", flushPendingReload);
+    el("audioEl")?.addEventListener("pause", flushPendingReload);
+    el("videoEl")?.addEventListener("ended", flushPendingReload);
+    el("audioEl")?.addEventListener("ended", flushPendingReload);
   }
 
   initLang();
@@ -122,8 +144,12 @@ export async function boot() {
   bindGlobalHotkeys();
   bindPinDialog();
 
-  // 卸载保底：直接关闭标签页时保存当前播放位置（周期保存的最后一道保险）
+  // 卸载保底：直接关闭标签页时保存当前播放位置并通知后端停止活跃 HLS 会话
   window.addEventListener("pagehide", () => {
+    if (state.hlsSessionId) {
+      stopHlsSession(state.hlsSessionId, true);
+      state.hlsSessionId = null;
+    }
     const cur = state.current;
     if (!cur || (cur.kind !== "video" && cur.kind !== "audio")) return;
     if (!rememberEnabled(cur.kind)) return;
@@ -165,9 +191,11 @@ export async function boot() {
     // Initial fast load (limited items)
     await loadMedia(false, 200).catch(() => { });
 
-    // Full load in background
+    // Full load in background only when truncated or still scanning
     setTimeout(async () => {
-      await loadMedia(false).catch(() => { }); // Use non-refresh first to get what's in DB
+      if (state.media?.limited || state.scanning || !state.media) {
+        await loadMedia(false).catch(() => { });
+      }
 
       // If still scanning or empty, poll for a while to update the list incrementally
       if (state.scanning) {

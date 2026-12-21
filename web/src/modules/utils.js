@@ -1,6 +1,16 @@
 import { state, el } from './state.js';
 import { t } from './i18n.js';
 
+const zhCollator = typeof Intl !== "undefined" && Intl.Collator
+  ? new Intl.Collator("zh", { numeric: true, sensitivity: "base" })
+  : null;
+
+export function compareNames(a, b) {
+  const sa = String(a || "");
+  const sb = String(b || "");
+  return zhCollator ? zhCollator.compare(sa, sb) : sa.localeCompare(sb);
+}
+
 export function formatBytes(n) {
   if (!Number.isFinite(n)) return "";
   const units = ["B", "KB", "MB", "GB", "TB"];

@@ -4,27 +4,25 @@ import { logRemote, startHlsSession } from '../api.js';
 import { streamUrl, getCfg } from '../utils.js';
 import { getActivePlyr, showPreviewError, applySource } from './core.js';
 
-export function switchToTranscodeSource(element, isVideo, url, currentTime) {
+export function switchToTranscodeSource(element, isVideo, url, currentTime, token = null) {
   const player = getActivePlyr();
   const isHLS = isVideo && (url.includes("/api/hls/") || url.includes(".m3u8"));
 
   if (isHLS) {
-    // HLS：Plyr source API 不适用于 hls.js，元素级 attach 后由 Plyr 复用同一元素
+    // HLS：Plyr source API 不适用于 hls.js，由 MANIFEST_PARSED 回调触发起播
+    // （对已初始化的 Plyr 实例直接 attachMedia 不会再次触发 Plyr ready 事件）。
     try {
-      if (!applySource(element, url, true)) {
+      const ok = applySource(element, url, true, () => {
+        if (token !== null && token !== state.selectionToken) return;
+        try {
+          if (currentTime > 0) element.currentTime = currentTime;
+        } catch { }
+        if (player) player.play().catch(() => { });
+        else element.play().catch(() => { });
+      });
+      if (!ok) {
         console.error("HLS not supported by this browser");
         return false;
-      }
-      if (typeof player?.once === "function") {
-        player.once("ready", () => {
-          try { element.currentTime = currentTime; } catch { }
-          player.play().catch(() => { });
-        });
-      } else {
-        setTimeout(() => {
-          try { element.currentTime = currentTime; } catch { }
-          element.play().catch(() => { });
-        }, 120);
       }
       return true;
     } catch (err) {
@@ -138,15 +136,19 @@ export function setupErrorHandler(element, onMediaEnded) {
             // 视频：创建 HLS 会话（原生 seek），完成后异步切换。
             // 带上当前位置，服务端用 -ss 从该处起转；输出时间线从 0 开始，
             // 所以落点要减去服务端返回的 start，否则会退回片头。
-            startHlsSession(state.current.id, currentTime).then((hi) => {
+            const errToken = state.selectionToken;
+            const errItemId = state.current.id;
+            startHlsSession(errItemId, currentTime).then((hi) => {
+              if (errToken !== state.selectionToken || state.current?.id !== errItemId) return;
               if (!hi?.m3u8) {
                 console.error("HLS session creation failed");
                 showPreviewError(t("err_unsupported") + " (Transcode Failed)");
                 return;
               }
               const rel = Math.max(0, currentTime - (Number(hi.start) || 0));
-              switchToTranscodeSource(element, true, hi.m3u8, rel);
+              switchToTranscodeSource(element, true, hi.m3u8, rel, errToken);
             }).catch(() => {
+              if (errToken !== state.selectionToken || state.current?.id !== errItemId) return;
               showPreviewError(t("err_unsupported") + " (Transcode Failed)");
             });
             return;

@@ -24,6 +24,7 @@
  * @property {string} currentMetaBase - Base metadata string
  * @property {?Object} plyr - Plyr instance
  * @property {?Object} hls - hls.js instance (HLS transcode playback)
+ * @property {?string} hlsSessionId - Active server-side HLS transcode session ID
  * @property {?Object} lyrics - Lyrics object
  * @property {Object} prefs - User preferences
  * @property {number} selectionToken - Selection consistency token
@@ -69,6 +70,7 @@ export const state = {
   currentMetaBase: '',
   plyr: null,
   hls: null,
+  hlsSessionId: null,
   lyrics: null,
   prefs: {},
   selectionToken: 0,

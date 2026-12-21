@@ -1,5 +1,5 @@
 import { state } from '../state.js';
-import { t } from '../i18n.js';
+import { compareNames } from '../utils.js';
 
 export function currentList() {
   if (!state.media) return [];
@@ -27,19 +27,32 @@ function getSortVal(item, field) {
   return String(item.name || "").toLowerCase();
 }
 
+let cachedSortSource = null;
+let cachedSortField = "";
+let cachedSortOrder = 1;
+let cachedSortedList = [];
+
 export function sortFiles(list) {
   const field = state.sort?.field || "name";
   const order = state.sort?.order || 1;
-  return [...list].sort((a, b) => {
+  if (list === cachedSortSource && field === cachedSortField && order === cachedSortOrder) {
+    return cachedSortedList;
+  }
+  const sorted = [...list].sort((a, b) => {
     const va = getSortVal(a, field);
     const vb = getSortVal(b, field);
     if (field === "name") {
-      return String(a.name || "").localeCompare(String(b.name || ""), "zh", { numeric: true, sensitivity: "base" }) * order;
+      return compareNames(a.name, b.name) * order;
     }
     if (va < vb) return -1 * order;
     if (va > vb) return 1 * order;
-    return String(a.name || "").localeCompare(String(b.name || ""), "zh", { numeric: true, sensitivity: "base" });
+    return compareNames(a.name, b.name);
   });
+  cachedSortSource = list;
+  cachedSortField = field;
+  cachedSortOrder = order;
+  cachedSortedList = sorted;
+  return sorted;
 }
 
 // 拼音匹配缓存：name -> { full, first }（无调全拼连写 + 首字母）。
@@ -63,37 +76,52 @@ function getPinyinForms(name) {
   return entry;
 }
 
+let cachedFilterSource = null;
+let cachedFilterQuery = "";
+let cachedFilteredList = [];
+
 export function filterFiles(list) {
   const q = (state.q || "").trim();
   if (!q) return list;
+  if (list === cachedFilterSource && q === cachedFilterQuery) {
+    return cachedFilteredList;
+  }
 
+  let result;
   if (q.startsWith("/") && q.length > 2) {
     const match = q.match(/^\/(.+)\/([a-z]*)$/);
     if (match) {
       try {
         const re = new RegExp(match[1], match[2] || "i");
-        return list.filter(x => re.test(x.name));
+        result = list.filter(x => re.test(x.name));
       } catch { }
     }
   }
 
-  const { pinyinPro } = window;
-  if (pinyinPro) {
-    if (state.media !== pinyinCacheMedia) {
-      pinyinCache.clear();
-      pinyinCacheMedia = state.media;
+  if (!result) {
+    const { pinyinPro } = window;
+    if (pinyinPro) {
+      if (state.media !== pinyinCacheMedia) {
+        pinyinCache.clear();
+        pinyinCacheMedia = state.media;
+      }
+      const lower = q.toLowerCase();
+      const qp = lower.replace(/\s+/g, "");
+      result = list.filter(x => {
+        const name = x.name || "";
+        if (name.toLowerCase().includes(lower) || (x.shareLabel || "").toLowerCase().includes(lower)) return true;
+        if (!qp) return false;
+        const { full, first } = getPinyinForms(name);
+        return full.includes(qp) || first.includes(qp);
+      });
+    } else {
+      const lower = q.toLowerCase();
+      result = list.filter(x => (x.name || "").toLowerCase().includes(lower) || (x.shareLabel || "").toLowerCase().includes(lower));
     }
-    const lower = q.toLowerCase();
-    const qp = lower.replace(/\s+/g, "");
-    return list.filter(x => {
-      const name = x.name || "";
-      if (name.toLowerCase().includes(lower) || (x.shareLabel || "").toLowerCase().includes(lower)) return true;
-      if (!qp) return false;
-      const { full, first } = getPinyinForms(name);
-      return full.includes(qp) || first.includes(qp);
-    });
   }
 
-  const lower = q.toLowerCase();
-  return list.filter(x => (x.name || "").toLowerCase().includes(lower) || (x.shareLabel || "").toLowerCase().includes(lower));
+  cachedFilterSource = list;
+  cachedFilterQuery = q;
+  cachedFilteredList = result;
+  return result;
 }

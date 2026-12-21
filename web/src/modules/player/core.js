@@ -1,6 +1,6 @@
 import { state, el, canStorage } from '../state.js';
 import { t } from '../i18n.js';
-import { gpGet, gpSet, logRemote, rememberEnabled } from '../api.js';
+import { gpGet, gpSet, logRemote, rememberEnabled, hlsSessionIdFromUrl, stopHlsSession } from '../api.js';
 import { saveProgress } from './seek.js';
 import { streamUrl, getCfg } from '../utils.js';
 import { cleanupAudioTrackHandling } from './audio-track.js';
@@ -24,6 +24,11 @@ export function destroyPlyr() {
       state.hls = null;
     }
   } catch { }
+  if (state.hlsSessionId) {
+    const sid = state.hlsSessionId;
+    state.hlsSessionId = null;
+    stopHlsSession(sid);
+  }
   try {
     if (plyrStallTimer) {
       clearInterval(plyrStallTimer);
@@ -269,8 +274,8 @@ export function applyPlyr(element, onMediaEnded) {
 
       state.plyr.source = newSource;
 
+      // 服务端 -ss 偏移后的渐进式流时间线从 0 开始，切勿再用 targetTime 二次设置 currentTime。
       state.plyr.once("ready", () => {
-        element.currentTime = targetTime;
         if (!isPaused && state.plyr) state.plyr.play().catch(() => { });
       });
     });
@@ -323,7 +328,16 @@ export function applyPlyr(element, onMediaEnded) {
 // applySource 设置媒体元素的数据源。对 HLS 播放列表 URL（视频转码）优先走
 // hls.js（MediaSource），Safari 回退原生 HLS；其余直连/渐进式 URL 直接设 src。
 // 返回 true 表示已应用；HLS 不支持时返回 false 供调用方回退。
-export function applySource(element, url, isVideo) {
+export function applySource(element, url, isVideo, onReady) {
+  const nextSid = hlsSessionIdFromUrl(url);
+  if (state.hlsSessionId && state.hlsSessionId !== nextSid) {
+    stopHlsSession(state.hlsSessionId);
+    state.hlsSessionId = null;
+  }
+  if (nextSid) {
+    state.hlsSessionId = nextSid;
+  }
+
   if (isVideo && url && (url.includes("/api/hls/") || url.includes(".m3u8"))) {
     if (window.Hls && Hls.isSupported()) {
       try {
@@ -333,6 +347,9 @@ export function applySource(element, url, isVideo) {
         }
         const hls = new Hls({ maxBufferLength: 30, maxMaxBufferLength: 60 });
         state.hls = hls;
+        if (typeof onReady === "function") {
+          hls.once(Hls.Events.MANIFEST_PARSED, () => onReady());
+        }
         hls.loadSource(url);
         hls.attachMedia(element);
         return true;
@@ -343,11 +360,21 @@ export function applySource(element, url, isVideo) {
     }
     // Safari 原生 HLS
     if (element.canPlayType && element.canPlayType("application/vnd.apple.mpegurl")) {
+      if (typeof onReady === "function") {
+        element.addEventListener("loadedmetadata", () => onReady(), { once: true });
+      }
       element.src = url;
       return true;
     }
     return false;
   }
+  if (state.hls) {
+    try { state.hls.destroy(); } catch { }
+    state.hls = null;
+  }
   element.src = url;
+  if (typeof onReady === "function") {
+    element.addEventListener("loadedmetadata", () => onReady(), { once: true });
+  }
   return true;
 }
