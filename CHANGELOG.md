@@ -1,22 +1,61 @@
 # Changelog
 
-## Unreleased
+## 1.14.0
 
+### 概述
+
+本版集中修复了 HLS 会话泄漏、Gzip 空响应损坏、Cloudflare Tunnel 下 PIN/限流互锁、扫描长事务锁库及前端播放器切换/转码竞态等稳定性问题，优化媒体缓存与列表排序性能，并将 Go 工具链、前后端依赖、Docker 镜像及 CI 工作流全面升级至最新版本（同时将手拷前端三方库迁入 Bun 托管）。
+
+### 新增
+
+- **HLS 会话主动终止接口**：新增 `DELETE /api/hls/<id>` 与 `POST /api/hls/<id>/stop`（供页面关闭时 `navigator.sendBeacon` 调用）；前端切源、销毁播放器及 `pagehide` 时主动释放服务端转码进程与并发槽位，解决 v1.13.0 已知的连续切换占满转码槽问题。
+- **页缓存预热开关**：扫描后的全盘页缓存预读改为默认关闭，需显式设置环境变量 `MSP_WARM_PAGE_CACHE=1` 才启用，避免唤醒休眠硬盘或冲刷热点页。
+
+### 改进
+
+- **后端性能与并发**：
+  - `MediaCache` 直接缓存不可变 `MediaResponse` 与预序列化 JSON 字节，消除全量 `/api/media` 命中缓存时的 `Unmarshal + Marshal` 双重开销；
+  - `IDCodec` 在初始化时预构建 `cipher.AEAD` 实例复用，减少扫描与请求期间的重复密钥表创建；
+  - `IndexMediaToDB` 将耗时磁盘遍历 `WalkShares` 移出 SQLite 写事务外、改为全局路径去重与单调 `nextScanID()`，缩短写锁持有时间以消除大库扫描时的 `SQLITE_BUSY`；
+  - 新增 `idx_media_item_sort_lower` 覆盖索引匹配 `ORDER BY share_label, lower(name)`；
+  - `Stream` 与 `ConfigView` 改用静默的 `FFmpegAvailable()`，避免每次打开设置/转码重复打印版本日志；
+  - HLS 进程 `stderr` 改为 8KB 有界 `tailBuffer` 并在异常退出时记录告警日志。
+- **前端性能与体验**：
+  - 复用单例 `Intl.Collator` 并缓存过滤/排序结果；
+  - 仅在首次配置加载时应用 `defaultTab`，不再于刷新或 304 命中时重置用户已选标签页；
+  - 目录浏览模式支持按当前标签页与搜索词过滤、准确计算嵌套子目录文件数，并兼容含 `/` 的共享别名；
+  - 停止每 10 秒保存进度时重复序列化整份播放列表和上报远程日志（改为播放列表变更及切曲时落盘）；
+  - 首屏未截断且未扫描时跳过冗余的二次全量 `/api/media` 拉取；
+  - Service Worker `onNeedRefresh` 在音视频播放中延迟刷新，避免打断当前播放。
 - **依赖与工具链**：
-  - `go.mod` 的 `go` 指令 `1.26.0` → **`1.27.0`**（跟随最新稳定版；Go 没有 2.x）
-    - `Dockerfile` 后端构建镜像 `golang:1.26-alpine` → **`golang:1.27-alpine`**，与 `go` 指令对齐
-    - CI 的 `golangci-lint` `v2.12.2` → **`v2.15.0`**：旧版读不了 Go 1.27 的 export data（`export data version 5 is greater than maximum supported version 4`），且 action 版本必须 ≥ `go` 指令
-    - 从源码构建需要 Go 1.27+；**发布二进制不受影响**
-  - Go 依赖升级：`modernc.org/sqlite` v1.50.0 → v1.61.0、`modernc.org/libc` v1.72.1 → v1.79.1、`glebarez/go-sqlite` v1.22.0 → v1.23.0、`golang.org/x/crypto` v0.57.0 → v0.58.0、`golang.org/x/sys` v0.48.0 → v0.49.0、`golang.org/x/text` v0.42.0 → v0.43.0 等
-  - 前端依赖升级：`vite` 8.3.4 → 8.3.5；CI 与文档要求的 `bun` 版本由 `1.3.11` 对齐至 **`1.4.2`**（`Dockerfile` 的 `oven/bun:1.3-alpine` 保持不变）
-- **CI / 脚本**：
-  - 修正"发布时跳过重复构建"的判断（v1.13.0 里那版无效）：v1.13.0 用了 `if: github.event_name != 'workflow_call'`，但 reusable workflow 里的 `github` 上下文属于**调用方**，`event_name` 实际是 `push`，条件恒为真；改为给 `check.yml` 的 `workflow_call` 增加布尔输入 `skip_build_check`，由 `release.yml` 显式传 `true`
-  - `check.yml` 改为仅在 `pull_request` 与 `workflow_call` 触发（不再响应普通分支 `push`），避免日常提交消耗 12 个 job 配额；发布 tag 时仍由 `release.yml` 复用该工作流执行完整门禁
-  - `scripts/ci-wait.ps1` 改为用 UTF-8 解码 `gh` 输出，修复中文提交标题导致 JSON 解析失败；补上 `display_title` 输出、`NON-SUCCESS` 判定跳过 `skipped`、移除未使用的 `Get-GhEnv`
-- **文档**：
-  - 收敛公开仓库文档范围：仅保留代码与面向使用者/贡献者的技术文档，移除 `docs/SECURITY.md` 失效链接
-  - `CONTRIBUTING.md` 补充贡献者构建须知（`CGO_ENABLED` 默认值与发布件差异、构建脚本、避免网络挂载、`bun test` 本地执行说明）
-  - 同步补全 `docs/README_CN.md` 界面预览图、修正 `docs/API_REFERENCE.md`（`/api/thumbnail` 的 `Cache-Control: private` 与 `/healthz` 的 `version` 字段）与 `docs/CodeMap.md` 目录/流程清单
+  - Go 工具链：`go.mod` 的 `go` 指令 `1.26.0` → `1.27.0` → **`1.27.5`**（同步 `Dockerfile` `golang:1.27-alpine` 与 CI `golangci-lint` `v2.16.0`）；
+  - Go 模块升级：`golang.org/x/crypto` v0.57.0 → v0.62.0、`golang.org/x/sys` v0.48.0 → v0.51.0、`golang.org/x/text` v0.42.0 → v0.45.0、`modernc.org/sqlite` v1.50.0 → v1.64.0、`modernc.org/libc` v1.72.1 → v1.83.3、`modernc.org/memory` v1.12.1 → v1.13.2、`github.com/ncruces/go-strftime` v1.1.0 → v1.2.2、`glebarez/go-sqlite` v1.22.0 → v1.23.0；
+  - 前端依赖与打包：升级 `vite` 8.3.4 → **`8.4.5`**；移除 `web/public/assets/` 下手拷的 `hls.min.js`、`plyr.css`、`plyr.polyfilled.js`、`pinyin-pro.js`，改由 Bun 托管（`hls.js@^1.7.5`、`plyr@^3.8.5`、`pinyin-pro@^3.29.5`）并内联打包 `plyr.svg`（离线可用、不访问外部 CDN）；
+  - Docker 基础镜像：`oven/bun:1.3-alpine` → **`oven/bun:1.5-alpine`**、`alpine:3.24` → **`alpine:3.25`**；
+  - GitHub Actions 升级：`checkout@v7`、`cache@v6`、`upload-artifact@v7`、`download-artifact@v8`、`codecov-action@v7`、`golangci-lint-action@v10`、`action-gh-release@v3`，`bun-version: 1.5.0`。
+- **CI / 脚本 / 文档**：
+  - 修正发布时跳过重复构建的判断：给 `check.yml` 的 `workflow_call` 增加 `skip_build_check` 布尔输入，由 `release.yml` 显式传 `true`；
+  - `check.yml` 改为仅响应 `pull_request` 与 `workflow_call`（不再响应普通分支 `push`），`release.yml` 的 Bun 缓存键修正为 `web/bun.lock`；
+  - `scripts/ci-wait.ps1` 按 UTF-8 解码 `gh` 输出，修复中文提交标题破坏 JSON 解析；
+  - 收敛公开仓库文档范围，补充 `CONTRIBUTING.md` 构建说明并同步 `README.md`、`docs/README_CN.md`、`docs/API_REFERENCE.md`、`docs/CodeMap.md`。
+
+### 修复
+
+- **中间件与响应**：`WithGzip` 改为延迟设置 `Content-Encoding: gzip` 并创建 `gzip.Writer`，跳过 `1xx`/`204`/`304`/`HEAD` 与空响应体写入，补齐 `Flush()`/`Unwrap()`，避免空状态码写入异常及 panic 恢复后的内容解码失败。
+- **Tunnel 场景 IP 隔离**：新增 `effectiveClientIP`（回环 peer 下校验解析 `CF-Connecting-IP`），统一用于 `WithSecurity`、`WithRateLimit` 与 `HandlePIN` 防爆破计数，避免远程访客通过 Cloudflare Tunnel 互锁 `127.0.0.1`。
+- **音频转码与播放/切换竞态**：
+  - `TranscodeStream` 在 `format=aac` 重编码时改为 `-acodec aac` + `-f adts`（修复此前错用 `libmp3lame`）；
+  - 修复渐进式转码 seek 后重复设置 `currentTime` 导致跳转两倍时长的问题；
+  - 视频错误回退至 HLS 时改由 `Hls.Events.MANIFEST_PARSED` 回调起播并校验 `selectionToken`，避免卡在暂停态；
+  - 移除视频连播切换时的 `setTimeout(150)` 竞态，并补充 `Open Raw` Blob HTML 的字符转义及列表 active 选择器的 `CSS.escape`。
+- **缓存、配置与缩略图一致性**：
+  - `MediaCache` 增加 `gen` 版本号防止 `Invalidate()` 后旧扫描回写覆盖，并将并发 `Refresh` 排队为待执行重建；
+  - `Server.UpdateConfig` 改为先原子写盘成功再替换内存配置，避免落盘失败后内存与磁盘分裂；
+  - 缩略图改为 `.tmp.jpg` + `os.Rename` 原子写入，避免中断留下半截坏图被误判为有效缓存。
+
+### 破坏性变更
+
+- 从源码自行构建需要 **Go 1.27.5+** 与 **Bun 1.4+**；预编译发布二进制、配置格式与数据库结构均保持向后兼容。
 
 ## 1.13.0
 
