@@ -1,8 +1,8 @@
 .list__body {
   display: flex;
   min-height: 0;
-  padding: 12px;
-  overflow: auto;
+  padding: 10px 10px 8px;
+  overflow-y: auto;
   flex: 1 1 auto;
   flex-direction: column;
 }
@@ -12,25 +12,31 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 62px;
+  min-height: 60px;
   content-visibility: auto;
-  contain-intrinsic-size: auto 62px;
-  padding: 10px 10px 10px 12px;
-  margin-bottom: 5px;
+  contain-intrinsic-size: auto 60px;
+  padding: 8px 8px 8px 10px;
+  margin-bottom: 4px;
   overflow: hidden;
   border-radius: var(--radius-sm);
   background: transparent;
   cursor: pointer;
-  transition: background-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+  transition: background-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
 }
 
-.item:hover {
-  background: var(--md-hover);
-  transform: translateX(2px);
+@media (hover: hover) {
+  .item:hover {
+    background: var(--md-hover);
+    transform: translateX(2px);
+  }
+
+  .item:hover .item__name {
+    color: var(--md-primary);
+  }
 }
 
 .item:active {
-  transform: translateX(1px);
+  background: var(--md-hover);
 }
 
 .item:focus-visible,
@@ -58,19 +64,18 @@
   color: var(--md-text);
   font-size: 14px;
   font-weight: 700;
-  line-height: 1.25;
+  line-height: 1.28;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.item:hover .item__name,
 .item--active .item__name {
   color: var(--md-primary);
 }
 
 .item__sub {
   min-width: 0;
-  margin-top: 4px;
+  margin-top: 3px;
   overflow: hidden;
   color: var(--md-sub);
   font-size: 11px;
@@ -82,7 +87,7 @@
 
 .badge {
   height: fit-content;
-  padding: 4px 7px;
+  padding: 3px 6px;
   color: var(--md-sub);
   border-radius: 6px;
   background: var(--md-surface-muted);
@@ -94,8 +99,9 @@
 }
 
 .hint {
-  min-height: 42px;
-  padding: 11px 14px;
+  min-height: 36px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--md-border);
   color: var(--md-sub);
   font-size: 12px;
   line-height: 1.35;
@@ -106,7 +112,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 12px 4px 2px;
+  padding: 10px 4px 2px;
   margin-top: auto;
 }
 
@@ -133,10 +139,9 @@
 }
 
 .file-thumb {
-  width: 56px;
+  width: 64px;
   height: 36px;
   flex: 0 0 auto;
-  margin-right: 2px;
   border-radius: 6px;
   background: var(--md-surface-muted);
   object-fit: cover;
@@ -209,6 +214,7 @@
   min-height: 32px;
   padding-inline: 8px;
   font-size: 12px;
+  gap: 4px;
 }
 
 .folder-icon {
@@ -222,6 +228,8 @@
 
 .fav-btn {
   flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
 }
 
 .panel-empty {

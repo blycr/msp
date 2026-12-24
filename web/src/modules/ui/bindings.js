@@ -5,9 +5,10 @@ import { apiPost, gpSet } from '../api.js';
 import { bus } from '../eventbus.js';
 import { renderPlaylist, updateNavButtons, rebuildPlayOrderFromCurrent, playPrev, playNext } from '../playlist.js';
 import { resumeLast, setFitBtnVisible } from '../player.js';
+import { setFitBtnLabel, getVideoEl } from '../player/core.js';
 import { icon } from '../icons.js';
-import { showDlg, updateUIForLang, renderList, setDlgMsg } from './render.js';
-import { initListDelegation } from './delegate.js';
+import { showDlg, updateUIForLang, renderList, setDlgMsg, syncBrowseModeBtn } from './render.js';
+import { initListDelegation, toggleFavorite } from './delegate.js';
 import { renderShares, updateBlacklistUI } from './shares.js';
 import { applyConfigToUI } from './settings.js';
 import { bindPanelToggle } from './panel.js';
@@ -25,6 +26,17 @@ export function bindUI() {
   if (coverPh) coverPh.innerHTML = icon('musicNote', 48);
   const emptyIc = document.querySelector('#emptyEl .empty__icon');
   if (emptyIc) emptyIc.innerHTML = icon('play');
+  const iconPrev = el('iconPrev');
+  if (iconPrev) iconPrev.innerHTML = icon('skipBack', 15);
+  const iconNext = el('iconNext');
+  if (iconNext) iconNext.innerHTML = icon('skipForward', 15);
+  const iconOpenRaw = el('iconOpenRaw');
+  if (iconOpenRaw) iconOpenRaw.innerHTML = icon('externalLink', 15);
+  const iconToggleFit = el('iconToggleFit');
+  if (iconToggleFit) iconToggleFit.innerHTML = icon('maximize', 15);
+  const btnCloseDlgIcon = el('btnCloseDlgIcon');
+  if (btnCloseDlgIcon) btnCloseDlgIcon.innerHTML = icon('close', 18);
+  syncBrowseModeBtn();
 
   // 列表行交互：容器级事件委托（#list / #plList 各绑定一次）
   initListDelegation();
@@ -50,12 +62,34 @@ export function bindUI() {
 
   el("btnSettings").addEventListener("click", () => showDlg(true));
   el("btnCloseDlg").addEventListener("click", () => showDlg(false));
+  el("btnCloseDlgIcon")?.addEventListener("click", () => showDlg(false));
   el("dlgBackdrop").addEventListener("click", () => showDlg(false));
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && el("dlg")?.classList.contains("dialog--open")) {
+      showDlg(false);
+    }
+  });
   el("topbarTitle").addEventListener("click", () => location.reload());
 
-  el("btnRefresh").addEventListener("click", () => {
+  const refreshBtn = el("btnRefresh");
+  const syncRefreshSpin = (spinning) => {
+    if (!refreshBtn) return;
+    refreshBtn.classList.toggle("is-spinning", !!spinning);
+    refreshBtn.setAttribute("aria-busy", String(!!spinning));
+  };
+  bus.on("scan:state", (scanning) => syncRefreshSpin(scanning));
+  bus.on("media:loaded", () => {
+    if (!state.scanning) syncRefreshSpin(false);
+  });
+
+  refreshBtn.addEventListener("click", () => {
+    syncRefreshSpin(true);
     bus.emit('config:reload');
     bus.emit('media:refresh');
+  });
+
+  el("btnFavCurrent")?.addEventListener("click", () => {
+    if (state.current?.id) toggleFavorite(state.current.id);
   });
 
   el("btnAddShare").addEventListener("click", async () => {
@@ -198,8 +232,11 @@ export function bindUI() {
   const tabs = Array.from(document.querySelectorAll(".tab"));
   for (const tab of tabs) {
     tab.addEventListener("click", () => {
-      for (const x of tabs) x.classList.remove("tab--active");
-      tab.classList.add("tab--active");
+      for (const x of tabs) {
+        const active = x === tab;
+        x.classList.toggle("tab--active", active);
+        x.setAttribute("aria-selected", String(active));
+      }
       state.tab = tab.getAttribute("data-tab");
       // 切换类型时重置页码：不同类型列表长度不同，残留页码会导致翻页越界/错位。
       state.listPage = 1;
@@ -207,11 +244,10 @@ export function bindUI() {
       setFitBtnVisible(state.tab === "video" && state.current?.kind === "video");
       if (state.tab === "video" && state.current?.kind === "video") {
         try {
-          const v = el("videoEl");
+          const v = getVideoEl();
           const fitBtn = el("btnToggleFit");
           fitBtn.disabled = false;
-          const fit = v?.dataset?.fit || "contain";
-          fitBtn.textContent = fit === "cover" ? t("fit_cover") : t("fit_contain");
+          setFitBtnLabel(v?.dataset?.fit || "contain");
         } catch { }
       }
       // Hide shuffle/loop for favorites tab (cross-kind)
@@ -245,12 +281,12 @@ export function bindUI() {
     const fitBtn = el("btnToggleFit");
     fitBtn.disabled = true;
     fitBtn.addEventListener("click", () => {
-      const v = el("videoEl");
+      const v = getVideoEl();
       if (!v) return;
-      const cur = v.dataset.fit || "cover";
+      const cur = v.dataset.fit || "contain";
       const next = cur === "cover" ? "contain" : "cover";
       try { v.dataset.fit = next; } catch { }
-      try { fitBtn.textContent = next === "cover" ? t("fit_cover") : t("fit_contain"); } catch { }
+      try { setFitBtnLabel(next); } catch { }
       gpSet("msp.video.fit", next);
     });
   } catch { }
@@ -264,7 +300,7 @@ export function bindUI() {
     browseModeBtn.addEventListener('click', () => {
       state.browseMode = state.browseMode === 'flat' ? 'folder' : 'flat';
       state.currentFolder = null;
-      browseModeBtn.textContent = state.browseMode === 'flat' ? t('mode_folder') : t('mode_flat');
+      syncBrowseModeBtn();
       renderList();
     });
   }

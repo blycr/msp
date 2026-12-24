@@ -156,3 +156,18 @@ export function canPlayMedia(kind, ext, name, mediaEl) {
   }
   return true;
 }
+
+/**
+ * Clamp a video's natural aspect ratio to avoid extreme letterbox or tower sizing.
+ * Returns a CSS aspect-ratio string like "16 / 9" or "0.75".
+ */
+export function clampVideoAspectRatio(width, height) {
+  const w = Number(width);
+  const h = Number(height);
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+    return "16 / 9";
+  }
+  const ratio = w / h;
+  const clamped = Math.max(9 / 16, Math.min(2.35, ratio));
+  return clamped.toFixed(4);
+}

@@ -3,7 +3,8 @@
 
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <meta name="theme-color" content="#f6f7fb" id="themeColorMeta" />
   <title>MSP Media Share</title>
   <link rel="icon" href="/logo.svg" type="image/svg+xml" />
   <link rel="manifest" href="data:application/json;base64,eyJuYW1lIjoiTVNQIE1lZGlhIFNoYXJlIiwic2hvcnRfbmFtZSI6Ik1TUCIsImRlc2NyaXB0aW9uIjoiTG9jYWwgTEFOIE1lZGlhIFNoYXJlICYgUHJldmlldyIsInN0YXJ0X3VybCI6Ii8iLCJkaXNwbGF5Ijoic3RhbmRhbG9uZSIsImJhY2tncm91bmRfY29sb3IiOiIjZmZmZmZmIiwidGhlbWVfY29sb3IiOiIjZmZmZmZmIiwibGFuZyI6ImVuIiwic2NvcGUiOiIvIiwiaWNvbnMiOlt7InNyYyI6ImxvZ28uc3ZnIiwic2l6ZXMiOiJhbnkiLCJ0eXBlIjoiaW1hZ2Uvc3ZnK3htbCJ9XX0=" />
@@ -34,30 +35,30 @@
     </div>
   </header>
 
-  <main class="layout">
-    <nav class="mobile-nav" aria-label="Mobile view" data-i18n-aria-label="mobile_view_label" role="tablist">
-      <button class="mobile-nav__item mobile-nav__item--active" type="button" data-mobile-view="stage" role="tab" aria-selected="true" aria-controls="stagePanel">
-        <span class="mobile-nav__label" data-i18n="mobile_preview">Preview</span>
+  <main class="layout" data-layout-mode="desktop">
+    <!-- Tablet-only drawer switcher (768px-1024px) -->
+    <div class="tablet-tabs" id="tabletTabs" role="tablist" aria-label="Drawer view" data-i18n-aria-label="drawer_view_label">
+      <button class="tablet-tabs__item tablet-tabs__item--active" type="button" data-drawer-view="sidebar" role="tab" aria-selected="true" aria-controls="filesPanel">
+        <span class="tablet-tabs__icon" data-icon="folder"></span>
+        <span data-i18n="mobile_files">Files</span>
       </button>
-      <button class="mobile-nav__item" type="button" data-mobile-view="playlist" role="tab" aria-selected="false" aria-controls="playlistPanel">
-        <span class="mobile-nav__label" data-i18n="mobile_queue">Queue</span>
+      <button class="tablet-tabs__item" type="button" data-drawer-view="playlist" role="tab" aria-selected="false" aria-controls="playlistPanel">
+        <span class="tablet-tabs__icon" data-icon="list"></span>
+        <span data-i18n="mobile_queue">Playlist</span>
       </button>
-      <button class="mobile-nav__item" type="button" data-mobile-view="sidebar" role="tab" aria-selected="false" aria-controls="filesPanel">
-        <span class="mobile-nav__label" data-i18n="mobile_files">Files</span>
-      </button>
-    </nav>
+    </div>
 
     <aside class="panel sidebar" id="filesPanel">
       <div class="tabs" role="tablist">
-        <button class="tab tab--active" data-tab="video" data-i18n="tab_video">Video</button>
-        <button class="tab" data-tab="audio" data-i18n="tab_audio">Audio</button>
-        <button class="tab" data-tab="image" data-i18n="tab_image">Image</button>
-        <button class="tab" data-tab="favorites" data-i18n="tab_favorites">Favorites</button>
-        <button class="tab" data-tab="other" id="tabOther" hidden data-i18n="tab_other">Other</button>
+        <button class="tab tab--active" type="button" role="tab" aria-selected="true" data-tab="video" data-i18n="tab_video">Video</button>
+        <button class="tab" type="button" role="tab" aria-selected="false" data-tab="audio" data-i18n="tab_audio">Audio</button>
+        <button class="tab" type="button" role="tab" aria-selected="false" data-tab="image" data-i18n="tab_image">Image</button>
+        <button class="tab" type="button" role="tab" aria-selected="false" data-tab="favorites" data-i18n="tab_favorites">Favorites</button>
+        <button class="tab" type="button" role="tab" aria-selected="false" data-tab="other" id="tabOther" hidden data-i18n="tab_other">Other</button>
       </div>
 
       <div class="search">
-        <input class="textfield" id="q" placeholder="Search..." data-i18n-ph="search_ph" />
+        <input class="textfield" id="q" type="search" placeholder="Search..." data-i18n-ph="search_ph" />
         <div class="row search-row">
           <div class="dropdown" id="sortField">
             <button class="dropdown__trigger textfield" type="button" aria-haspopup="listbox" aria-expanded="false">
@@ -70,11 +71,12 @@
               <div class="dropdown__item" role="option" data-value="date" data-i18n="sort_date">Date</div>
             </div>
           </div>
-          <button class="btn btn--ghost" id="sortOrder" title="Order" data-i18n-title="sort_order"
-            aria-label="Toggle sort order">
-
+          <button class="btn btn--ghost" id="sortOrder" type="button" title="Order" data-i18n-title="sort_order"
+            aria-label="Toggle sort order"></button>
+          <button class="btn btn--ghost btn--sm browse-mode-btn" id="browseMode" type="button">
+            <span class="browse-mode-btn__icon" id="iconBrowseMode" aria-hidden="true"></span>
+            <span id="browseModeLabel" data-i18n="mode_folder">Folder</span>
           </button>
-          <button class="btn btn--ghost btn--sm" id="browseMode" data-i18n="mode_folder">Folder</button>
         </div>
       </div>
 
@@ -83,13 +85,43 @@
     </aside>
 
     <section class="panel stage" id="stagePanel">
+      <div class="playerbox" id="playerBox">
+        <video id="videoEl" playsinline controls preload="metadata"></video>
+        <audio id="audioEl" controls preload="metadata" hidden></audio>
+        <div class="audioMeta" id="audioMeta">
+          <div class="audioAmbient" id="audioAmbient" aria-hidden="true"></div>
+          <div class="audioCoverSlot">
+            <img class="audioCover" id="audioCover" alt="" />
+            <div class="audioCoverPlaceholder" id="audioCoverPlaceholder" hidden></div>
+          </div>
+          <div class="lyrics" id="lyrics"></div>
+        </div>
+        <img id="imgEl" alt="" />
+        <div class="empty" id="emptyEl">
+          <span class="empty__icon" aria-hidden="true"></span>
+          <span class="empty__text" id="emptyText" data-i18n="empty_tip">Select a file to preview</span>
+          <button class="btn btn--ghost btn--sm empty__browse" id="btnEmptyBrowse" type="button" data-i18n="mobile_browse_files">Browse Files</button>
+        </div>
+      </div>
+
       <div class="now">
-        <div class="now__title" id="previewTitle" data-i18n="preview_none">No Selection</div>
-        <div class="now__sub" id="previewSub"></div>
+        <div class="now__header">
+          <div class="now__info">
+            <div class="now__title" id="previewTitle" data-i18n="preview_none">No Selection</div>
+            <div class="now__sub" id="previewSub"></div>
+          </div>
+          <button class="icon-btn now__fav" id="btnFavCurrent" type="button" hidden disabled aria-pressed="false" aria-label="Add to favorites" title="Add to favorites"></button>
+        </div>
         <div class="now__actions">
-          <button class="btn btn--ghost" id="btnPrev" disabled data-i18n="prev">Prev</button>
-          <button class="btn btn--ghost" id="btnNext" disabled data-i18n="next">Next</button>
-          <div class="row" id="shuffleWrap" hidden>
+          <button class="btn btn--ghost action-pill" id="btnPrev" type="button" disabled>
+            <span class="action-pill__icon" id="iconPrev" aria-hidden="true"></span>
+            <span id="labelPrev" data-i18n="prev">Prev</span>
+          </button>
+          <button class="btn btn--ghost action-pill" id="btnNext" type="button" disabled>
+            <span class="action-pill__icon" id="iconNext" aria-hidden="true"></span>
+            <span id="labelNext" data-i18n="next">Next</span>
+          </button>
+          <div class="row action-toggles" id="shuffleWrap" hidden>
             <label class="toggle">
               <input type="checkbox" id="toggleShuffle" />
               <span data-i18n="shuffle">Shuffle</span>
@@ -99,31 +131,28 @@
               <span data-i18n="loop">Loop</span>
             </label>
           </div>
-          <button class="btn" id="btnOpenRaw" disabled data-i18n="open_raw">Open Raw</button>
-          <button class="btn btn--ghost" id="btnToggleFit" disabled hidden data-i18n="fit_mode">Fit Mode: Adapt</button>
+          <button class="btn btn--ghost action-pill" id="btnToggleFit" type="button" disabled hidden>
+            <span class="action-pill__icon" id="iconToggleFit" aria-hidden="true"></span>
+            <span id="labelToggleFit" data-i18n="fit_mode">Fit Mode: Adapt</span>
+          </button>
+          <button class="btn action-pill action-pill--primary" id="btnOpenRaw" type="button" disabled>
+            <span class="action-pill__icon" id="iconOpenRaw" aria-hidden="true"></span>
+            <span id="labelOpenRaw" data-i18n="open_raw">Open Raw</span>
+          </button>
         </div>
       </div>
 
-      <div class="playerbox" id="playerBox">
-        <video id="videoEl" playsinline controls preload="metadata"></video>
-        <audio id="audioEl" controls preload="metadata" hidden></audio>
-        <div class="audioMeta" id="audioMeta">
-          <div class="audioCoverSlot">
-            <img class="audioCover" id="audioCover" alt="" />
-            <div class="audioCoverPlaceholder" id="audioCoverPlaceholder" hidden>
-            
-            </div>
+      <!-- Inline Up Next queue for mobile stage (eliminates blank space below video) -->
+      <section class="stage-queue" id="stageQueue" hidden aria-label="Up Next" data-i18n-aria-label="up_next">
+        <div class="stage-queue__head">
+          <div class="stage-queue__title-wrap">
+            <span class="stage-queue__title" data-i18n="up_next">Up Next</span>
+            <span class="stage-queue__count" id="stageQueueCount"></span>
           </div>
-          <div class="lyrics" id="lyrics"></div>
+          <button class="btn btn--ghost btn--sm stage-queue__all" id="stageQueueAll" type="button" data-i18n="view_all_queue">View all</button>
         </div>
-        <img id="imgEl" alt="" />
-        <div class="empty" id="emptyEl">
-          <span class="empty__icon" aria-hidden="true">
-            
-          </span>
-          <span id="emptyText" data-i18n="empty_tip">Select a file to preview</span>
-        </div>
-      </div>
+        <div class="stage-queue__list" id="stageQueueList"></div>
+      </section>
     </section>
 
     <aside class="panel playlist" id="playlistPanel">
@@ -136,13 +165,47 @@
     </aside>
   </main>
 
+  <!-- Mobile floating mini-player (visible on Files/Playlist when media is loaded) -->
+  <div class="mini-player" id="miniPlayer" hidden>
+    <button class="mini-player__main" id="miniOpenBtn" type="button" aria-label="Open player" data-i18n-aria-label="mini_open_player">
+      <span class="mini-player__thumb-wrap">
+        <img class="mini-player__thumb" id="miniThumb" alt="" hidden />
+        <span class="mini-player__icon" id="miniIcon" aria-hidden="true"></span>
+      </span>
+      <span class="mini-player__text">
+        <span class="mini-player__title" id="miniTitle"></span>
+        <span class="mini-player__sub" id="miniSub"></span>
+      </span>
+    </button>
+    <div class="mini-player__controls">
+      <button class="icon-btn mini-player__btn" id="miniPlayBtn" type="button" aria-label="Play or Pause" data-i18n-aria-label="mini_play_pause"></button>
+      <button class="icon-btn mini-player__btn" id="miniNextBtn" type="button" aria-label="Next" data-i18n-aria-label="next"></button>
+    </div>
+  </div>
+
+  <!-- Mobile bottom tab bar (<=767px) -->
+  <nav class="mobile-nav" aria-label="Mobile view" data-i18n-aria-label="mobile_view_label" role="tablist">
+    <button class="mobile-nav__item mobile-nav__item--active" type="button" data-mobile-view="stage" role="tab" aria-selected="true" aria-controls="stagePanel">
+      <span class="mobile-nav__icon" id="navIconStage" aria-hidden="true"></span>
+      <span class="mobile-nav__label" data-i18n="mobile_preview">Preview</span>
+    </button>
+    <button class="mobile-nav__item" type="button" data-mobile-view="playlist" role="tab" aria-selected="false" aria-controls="playlistPanel">
+      <span class="mobile-nav__icon" id="navIconPlaylist" aria-hidden="true"></span>
+      <span class="mobile-nav__label" data-i18n="mobile_queue">Playlist</span>
+    </button>
+    <button class="mobile-nav__item" type="button" data-mobile-view="sidebar" role="tab" aria-selected="false" aria-controls="filesPanel">
+      <span class="mobile-nav__icon" id="navIconFiles" aria-hidden="true"></span>
+      <span class="mobile-nav__label" data-i18n="mobile_files">Files</span>
+    </button>
+  </nav>
+
   <footer class="footer">
     <p class="footer__line">
       <span class="footer__copy">&copy; 2026</span>
       <span class="footer__brand">MSP</span>
-      <span class="footer__sep">·</span>
+      <span class="footer__sep">&middot;</span>
       <span class="footer__text" data-i18n="footer_text">A simple media server for personal use.</span>
-      <span class="footer__sep">·</span>
+      <span class="footer__sep">&middot;</span>
       <span class="footer__text" data-i18n="footer_self_hosted">Self-hosted</span>
     </p>
   </footer>
@@ -150,14 +213,16 @@
   <!-- PIN Authentication Dialog -->
   <div class="dialog__backdrop" id="pinBackdrop"></div>
   <section class="dialog dialog--pin" id="pinDlg" aria-modal="true" role="dialog" aria-labelledby="pinDlgTitle">
-    <div class="dialog__title" id="pinDlgTitle">Authentication Required</div>
+    <div class="dialog__head">
+      <div class="dialog__title" id="pinDlgTitle">Authentication Required</div>
+    </div>
     <form class="pin-form" id="pinForm">
       <div class="dialog__body">
         <div class="dialog__note" id="pinDlgNote">
           Please enter the PIN code to access this service.
         </div>
         <div class="row">
-          <input class="textfield pin-input" id="pinInput" type="password" placeholder="Enter PIN" autocomplete="off" />
+          <input class="textfield pin-input" id="pinInput" type="password" placeholder="Enter PIN" autocomplete="one-time-code" />
         </div>
         <div id="pinError" class="pin-error" role="alert" aria-live="polite"></div>
       </div>
@@ -169,7 +234,10 @@
 
   <div class="dialog__backdrop" id="dlgBackdrop"></div>
   <section class="dialog" id="dlg" aria-modal="true" role="dialog" aria-labelledby="dlgTitle">
-    <div class="dialog__title" id="dlgTitle" data-i18n="dlg_title">Settings</div>
+    <div class="dialog__head">
+      <div class="dialog__title" id="dlgTitle" data-i18n="dlg_title">Settings</div>
+      <button class="icon-btn dialog__close" id="btnCloseDlgIcon" type="button" aria-label="Close" data-i18n-aria-label="close"></button>
+    </div>
     <div class="dialog__body">
       <div class="dialog__note" id="dlgMsg" role="status" aria-live="polite" hidden></div>
       <!-- Share Settings Section -->
@@ -180,7 +248,7 @@
             data-i18n-ph="path_ph" />
           <input class="textfield dialog__label" id="shareLabel" placeholder="Alias (Optional)"
             data-i18n-ph="label_ph" />
-          <button class="btn" id="btnAddShare" data-i18n="add">Add</button>
+          <button class="btn" id="btnAddShare" type="button" data-i18n="add">Add</button>
         </div>
         <div class="dialog__note" data-i18n="dlg_note">
           Note: Web cannot open folder picker due to security limits. Please input path manually.
@@ -202,7 +270,7 @@
         </div>
         <div class="dialog__row">
           <input class="textfield" id="blFolders" placeholder="Block Folder Names" data-i18n-ph="bl_folders_ph" />
-          <button class="btn" id="btnSaveBlacklist" data-i18n="save_bl">Save Filters</button>
+          <button class="btn" id="btnSaveBlacklist" type="button" data-i18n="save_bl">Save Filters</button>
         </div>
 
         <div class="dialog__note" id="blHint">
@@ -212,9 +280,12 @@
 
     </div>
     <div class="dialog__actions">
-      <button class="btn btn--ghost" id="btnCloseDlg" data-i18n="close">Done</button>
+      <button class="btn btn--ghost" id="btnCloseDlg" type="button" data-i18n="close">Done</button>
     </div>
   </section>
+
+  <!-- Global toast notifications -->
+  <div class="toast-root" id="toastRoot" aria-live="polite" aria-atomic="true"></div>
 
   <script type="module" src="/src/app.js"></script>
 </body>

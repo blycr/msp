@@ -25,8 +25,39 @@ export function parseLrc(text) {
   return out;
 }
 
+let seekBound = false;
+
+function seekToLyricTime(target) {
+  const time = Number(target);
+  if (!Number.isFinite(time) || time < 0) return;
+  if (state.plyr && typeof state.plyr.currentTime === "number") {
+    state.plyr.currentTime = time;
+  } else {
+    const audio = el("audioEl");
+    if (audio) audio.currentTime = time;
+  }
+}
+
+function ensureLyricSeekDelegation(box) {
+  if (seekBound || !box) return;
+  seekBound = true;
+  box.addEventListener("click", (e) => {
+    const line = e.target.closest(".ly[data-t]");
+    if (!line) return;
+    seekToLyricTime(line.dataset.t);
+  });
+  box.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const line = e.target.closest(".ly[data-t]");
+    if (!line) return;
+    e.preventDefault();
+    seekToLyricTime(line.dataset.t);
+  });
+}
+
 export function renderLyrics(lines) {
   const box = el("lyrics");
+  ensureLyricSeekDelegation(box);
   box.innerHTML = "";
   if (!Array.isArray(lines) || lines.length === 0) {
     const emptyDiv = document.createElement("div");
@@ -42,6 +73,8 @@ export function renderLyrics(lines) {
     const div = document.createElement("div");
     div.className = "ly";
     div.dataset.t = String(ln.t);
+    div.setAttribute("role", "button");
+    div.tabIndex = 0;
     div.textContent = ln.text || "";
     frag.appendChild(div);
     nodes.push(div);

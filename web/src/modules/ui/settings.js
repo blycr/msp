@@ -61,5 +61,9 @@ export function applyConfigToUI() {
   if (toggleLoop) toggleLoop.checked = loop;
 
   const tabs = Array.from(document.querySelectorAll(".tab"));
-  for (const x of tabs) x.classList.toggle("tab--active", x.getAttribute("data-tab") === state.tab);
+  for (const x of tabs) {
+    const active = x.getAttribute("data-tab") === state.tab;
+    x.classList.toggle("tab--active", active);
+    x.setAttribute("aria-selected", String(active));
+  }
 }

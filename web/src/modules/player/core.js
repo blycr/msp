@@ -7,6 +7,7 @@ import { gpGet, gpSet, logRemote, rememberEnabled, hlsSessionIdFromUrl, stopHlsS
 import { saveProgress } from './seek.js';
 import { streamUrl, getCfg } from '../utils.js';
 import { cleanupAudioTrackHandling } from './audio-track.js';
+import { icon } from '../icons.js';
 
 // Module-level refs for symmetric cleanup
 let plyrStallTimer = 0;
@@ -70,34 +71,63 @@ export function resetMediaEl(mediaEl) {
   try { mediaEl.load(); } catch { }
 }
 
+export function getVideoEl() {
+  if (state.plyr && state.plyr.type === "video" && state.plyr.media) {
+    return state.plyr.media;
+  }
+  return el("videoEl") || document.querySelector("#playerBox video") || null;
+}
+
 export function hideAllMedia() {
   destroyPlyr();
   const box = el("playerBox");
   if (box) {
+    box.style.removeProperty("--video-ar");
     const plyrs = Array.from(box.querySelectorAll(".plyr"));
     for (const p of plyrs) p.style.display = "none";
   }
-  resetMediaEl(el("videoEl"));
-  resetMediaEl(el("audioEl"));
-  try { el("imgEl").removeAttribute("src"); } catch { }
-  try { el("audioCover").removeAttribute("src"); } catch { }
-  el("videoEl").style.display = "none";
-  el("audioEl").style.display = "none";
-  el("audioEl").hidden = true;
-  el("audioMeta").style.display = "none";
-  el("imgEl").style.display = "none";
-  el("emptyEl").style.display = "none";
+  const ambient = el("audioAmbient");
+  if (ambient) {
+    ambient.classList.remove("is-active");
+    ambient.style.backgroundImage = "";
+  }
+  const video = getVideoEl();
+  const audio = el("audioEl");
+  const img = el("imgEl");
+  const cover = el("audioCover");
+  const meta = el("audioMeta");
+  const empty = el("emptyEl");
+  resetMediaEl(video);
+  resetMediaEl(audio);
+  try { img?.removeAttribute("src"); } catch { }
+  try { cover?.removeAttribute("src"); } catch { }
+  if (video) video.style.display = "none";
+  if (audio) {
+    audio.style.display = "none";
+    audio.hidden = true;
+  }
+  if (meta) meta.style.display = "none";
+  if (img) img.style.display = "none";
+  if (empty) empty.style.display = "none";
 }
 
 export function showPreviewError(text) {
   destroyPlyr();
-  el("videoEl").style.display = "none";
-  el("audioEl").style.display = "none";
-  el("audioEl").hidden = true;
-  el("audioMeta").style.display = "none";
-  el("imgEl").style.display = "none";
-  el("emptyText").textContent = text;
-  el("emptyEl").style.display = "block";
+  const video = getVideoEl();
+  const audio = el("audioEl");
+  if (video) video.style.display = "none";
+  if (audio) {
+    audio.style.display = "none";
+    audio.hidden = true;
+  }
+  const meta = el("audioMeta");
+  if (meta) meta.style.display = "none";
+  const img = el("imgEl");
+  if (img) img.style.display = "none";
+  const emptyText = el("emptyText");
+  if (emptyText) emptyText.textContent = text;
+  const emptyEl = el("emptyEl");
+  if (emptyEl) emptyEl.style.display = "flex";
 }
 
 export function setFitBtnVisible(visible) {
@@ -107,6 +137,17 @@ export function setFitBtnVisible(visible) {
   if (!visible) btn.disabled = true;
 }
 
+export function setFitBtnLabel(fit) {
+  const btn = el("btnToggleFit");
+  const label = el("labelToggleFit");
+  const ic = el("iconToggleFit");
+  const isCover = fit === "cover";
+  const text = isCover ? t("fit_cover") : t("fit_contain");
+  if (label) label.textContent = text;
+  else if (btn) btn.textContent = text;
+  if (ic) ic.innerHTML = icon(isCover ? "minimize" : "maximize", 15);
+}
+
 export function updateFitBtnFromVideo(videoEl) {
   const btn = el("btnToggleFit");
   if (!btn || !videoEl) return;
@@ -114,7 +155,7 @@ export function updateFitBtnFromVideo(videoEl) {
   btn.disabled = false;
   let fit = videoEl.dataset.fit || gpGet("msp.video.fit") || "contain";
   try { videoEl.dataset.fit = fit; } catch { }
-  btn.textContent = fit === "cover" ? t("fit_cover") : t("fit_contain");
+  setFitBtnLabel(fit);
 }
 
 export function setTracks(videoEl, subtitles) {
@@ -292,18 +333,15 @@ export function applyPlyr(element, onMediaEnded) {
   try {
     if (String(element?.tagName || "").toUpperCase() === "VIDEO") {
       state.plyr.on("enterfullscreen", () => {
-        try { element.dataset.fit = "cover"; } catch { }
-        try {
-          const fitBtn = el("btnToggleFit");
-          fitBtn.textContent = t("fit_cover");
-        } catch { }
+        const live = getVideoEl();
+        try { if (live) live.dataset.fit = "cover"; } catch { }
+        try { setFitBtnLabel("cover"); } catch { }
       });
       state.plyr.on("exitfullscreen", () => {
-        try { element.dataset.fit = "contain"; } catch { }
-        try {
-          const fitBtn = el("btnToggleFit");
-          fitBtn.textContent = t("fit_contain");
-        } catch { }
+        const live = getVideoEl();
+        const saved = gpGet("msp.video.fit") || "contain";
+        try { if (live) live.dataset.fit = saved; } catch { }
+        try { setFitBtnLabel(saved); } catch { }
       });
     }
   } catch { }

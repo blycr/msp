@@ -14,10 +14,16 @@ export function navLabelsForKind(kind) {
 export function updateNavLabels() {
   const kind = state.current?.kind || state.playlist.kind || "";
   const { prev, next } = navLabelsForKind(kind);
+  const prevLabel = el("labelPrev");
+  const nextLabel = el("labelNext");
   const prevBtn = el("btnPrev");
   const nextBtn = el("btnNext");
-  if (prevBtn) prevBtn.textContent = prev;
-  if (nextBtn) nextBtn.textContent = next;
+  if (prevLabel) prevLabel.textContent = prev;
+  else if (prevBtn) prevBtn.textContent = prev;
+  if (nextLabel) nextLabel.textContent = next;
+  else if (nextBtn) nextBtn.textContent = next;
+  if (prevBtn) prevBtn.setAttribute("aria-label", prev);
+  if (nextBtn) nextBtn.setAttribute("aria-label", next);
 }
 
 export function updateNavButtons() {

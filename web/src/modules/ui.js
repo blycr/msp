@@ -5,6 +5,8 @@ import { setMeta, showDlg, updateUIForLang, renderList } from './ui/render.js';
 import { renderShares, updateBlacklistUI } from './ui/shares.js';
 import { applyConfigToUI } from './ui/settings.js';
 import { bindMobileNav, updateMobileNav } from './ui/mobile.js';
+import { bindMiniPlayer } from './ui/mini-player.js';
+import { bindStageQueue } from './ui/stage-queue.js';
 
 export { bindUI } from './ui/bindings.js';
 export { setMeta, showDlg, updateUIForLang, renderList } from './ui/render.js';
@@ -27,5 +29,7 @@ bus.on('media:resume', () => {
 bus.on('boot:init', () => {
   bindUI();
   bindMobileNav();
+  bindMiniPlayer();
+  bindStageQueue();
   updateUIForLang();
 });

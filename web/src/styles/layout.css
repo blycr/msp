@@ -1,13 +1,14 @@
 .topbar {
-  position: sticky;
-  top: 0;
-  z-index: 30;
+  position: relative;
+  z-index: var(--z-topbar);
   display: flex;
   align-items: center;
-  gap: 16px;
-  min-height: 64px;
-  padding: 12px clamp(16px, 2.4vw, 32px);
-  background: color-mix(in srgb, var(--md-surface) 92%, transparent);
+  gap: 14px;
+  flex: 0 0 auto;
+  min-height: 56px;
+  padding: max(8px, var(--safe-top)) clamp(16px, 2.2vw, 28px) 8px;
+  border-bottom: 1px solid var(--glass-border);
+  background: var(--glass-bg);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
 }
@@ -24,8 +25,8 @@
 }
 
 .topbar__logo {
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   flex: 0 0 auto;
 }
 
@@ -34,7 +35,7 @@
   overflow: hidden;
   color: var(--md-text);
   font-family: var(--font-display);
-  font-size: 1.05rem;
+  font-size: 1rem;
   font-weight: 700;
   line-height: 1.2;
   text-overflow: ellipsis;
@@ -74,18 +75,34 @@
 .topbar__actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex: 0 0 auto;
 }
 
 .topbar__action {
-  gap: 8px;
+  gap: 7px;
+  min-height: 36px;
+  padding-inline: 11px;
+  font-size: 13px;
 }
 
 .topbar__action-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 16px;
   height: 16px;
   flex: 0 0 auto;
+}
+
+.topbar__action.is-spinning .topbar__action-icon svg {
+  animation: msp-spin 0.85s linear infinite;
+}
+
+@keyframes msp-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .topbar__lang {
@@ -101,20 +118,21 @@
 
 .layout {
   display: grid;
-  grid-template-columns: minmax(260px, 360px) minmax(420px, 1fr) minmax(260px, 360px);
+  grid-template-columns: minmax(260px, 340px) minmax(440px, 1fr) minmax(260px, 340px);
   grid-template-rows: minmax(0, 1fr);
-  gap: 16px;
+  gap: 14px;
   width: 100%;
-  max-width: 2736px; /* 超宽屏（原生 4K）下播放器列 1fr 无上限会膨胀到 3000px+，
-                       容器级封顶后整体居中：播放器 1920 + 侧栏 360×2 + gap 32 + padding 64 */
+  max-width: 2736px;
   margin-inline: auto;
   min-height: 0;
-  padding: 16px clamp(16px, 2.4vw, 32px) 12px;
+  padding: 14px clamp(14px, 2vw, 24px) 10px;
   overflow: hidden;
   flex: 1 1 auto;
 }
 
-.mobile-nav {
+.tablet-tabs,
+.mobile-nav,
+.mini-player {
   display: none;
 }
 
@@ -124,6 +142,7 @@
   max-width: 100%;
   overflow: hidden;
   background: var(--md-surface);
+  border: 1px solid var(--md-border);
   border-radius: var(--radius);
   box-shadow: var(--elev-1);
 }
@@ -142,7 +161,7 @@
 
 .footer {
   flex: 0 0 auto;
-  padding: 9px 24px 12px;
+  padding: 4px 20px 8px;
   background: transparent;
 }
 
@@ -151,10 +170,10 @@
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 7px;
+  gap: 6px;
   margin: 0;
   color: var(--md-sub);
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .footer__brand {
@@ -166,11 +185,10 @@
   color: var(--md-border);
 }
 
-/* 桌面折叠态（>1024px）：播放列表列隐藏，播放器获得全部剩余空间。
-   移动端（<=1024px）由 mobile-nav 面板切换管理，此规则天然不生效。 */
+/* Desktop playlist collapse (>1024px) */
 @media (min-width: 1025px) {
   .layout--pl-collapsed {
-    grid-template-columns: minmax(260px, 360px) minmax(420px, 1fr);
+    grid-template-columns: minmax(260px, 340px) minmax(440px, 1fr);
   }
 
   .layout--pl-collapsed .playlist {

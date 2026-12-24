@@ -8,9 +8,14 @@ export function initTheme() {
   const saved = lsGet(LS.theme);
   const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
 
+  const themeMeta = el("themeColorMeta");
+
   const updateTheme = (isDark) => {
     document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
     btn.innerHTML = icon(isDark ? 'moon' : 'sun', 19);
+    if (themeMeta) {
+      themeMeta.setAttribute("content", isDark ? "#0c1017" : "#f6f7fb");
+    }
   };
 
   const getAutoTheme = () => {

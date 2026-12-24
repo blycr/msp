@@ -133,14 +133,44 @@ export function setDlgMsg(text, isError) {
   if (text) dlgMsgTimer = setTimeout(() => { msg.hidden = true; }, 4000);
 }
 
+let lastFocusedBeforeDlg = null;
+
 export function showDlg(show) {
   if (show && state.accessLevel !== 'local') {
     return;
   }
-  // 类驱动的可见性（见 other.css .dialog--open）：[hidden] 会被 display:none
-  // 杀死过渡，类切换让声明的淡入/scale 动画真正生效。
-  el('dlgBackdrop').classList.toggle('dialog--open', !!show);
-  el('dlg').classList.toggle('dialog--open', !!show);
+  const open = !!show;
+  const dlg = el('dlg');
+  const backdrop = el('dlgBackdrop');
+  if (open && !dlg.classList.contains('dialog--open')) {
+    lastFocusedBeforeDlg = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
+  backdrop.classList.toggle('dialog--open', open);
+  dlg.classList.toggle('dialog--open', open);
+  if (open) {
+    setTimeout(() => (el('sharePath') || el('btnCloseDlgIcon'))?.focus(), 60);
+  } else if (lastFocusedBeforeDlg) {
+    const target = lastFocusedBeforeDlg;
+    lastFocusedBeforeDlg = null;
+    if (target.isConnected) target.focus();
+  }
+}
+
+export function syncBrowseModeBtn() {
+  const iconEl = el('iconBrowseMode');
+  const labelEl = el('browseModeLabel');
+  const isFlat = state.browseMode === 'flat';
+  if (labelEl) labelEl.textContent = isFlat ? t('mode_folder') : t('mode_flat');
+  if (iconEl) iconEl.innerHTML = icon(isFlat ? 'folder' : 'grid', 14);
+}
+
+function syncCurrentFavBtn() {
+  const btn = el('btnFavCurrent');
+  if (!btn) return;
+  const cur = state.current;
+  btn.hidden = !cur?.id;
+  if (!cur?.id) return;
+  setFavBtnState(btn, state.favoriteIds?.has(cur.id));
 }
 
 export function updateUIForLang() {
@@ -185,6 +215,9 @@ export function updateUIForLang() {
 
   const blHint = el("blHint");
   if (blHint) blHint.innerHTML = t("bl_hint");
+
+  syncBrowseModeBtn();
+  syncCurrentFavBtn();
 
   // Refresh meta text on language switch
   if (state.configUrls !== undefined && state.accessLevel !== 'remote') {
@@ -265,19 +298,29 @@ let lastActiveId = null;
 
 bus.on('player:current', (item) => {
   const box = el('list');
-  if (!box) return;
-  if (lastActiveId && lastActiveId !== item?.id) {
-    box.querySelector(`[data-id="${escapeAttrVal(lastActiveId)}"]`)?.classList.remove('item--active');
+  if (box) {
+    if (lastActiveId && lastActiveId !== item?.id) {
+      box.querySelector(`[data-id="${escapeAttrVal(lastActiveId)}"]`)?.classList.remove('item--active');
+    }
+    lastActiveId = item?.id || null;
+    if (lastActiveId) {
+      box.querySelector(`[data-id="${escapeAttrVal(lastActiveId)}"]`)?.classList.add('item--active');
+    }
   }
-  lastActiveId = item?.id || null;
-  if (lastActiveId) {
-    box.querySelector(`[data-id="${escapeAttrVal(lastActiveId)}"]`)?.classList.add('item--active');
+  syncCurrentFavBtn();
+});
+
+bus.on('favorite:change', (id, isFav) => {
+  if (state.current?.id === id) {
+    const btn = el('btnFavCurrent');
+    if (btn) setFavBtnState(btn, isFav);
   }
 });
 
 // DB 不可用：重新渲染一次（diff 成本极低），fav 按钮经 updateFileRow 置灰、
 // hint 经 setHint 追加降级提示。
 bus.on('db:unavailable', () => {
+  syncCurrentFavBtn();
   renderList();
 });
 
@@ -286,7 +329,9 @@ export function renderList() {
   // 单一渲染入口；若后台（resumeLast / loadMedia 304 分支）改写了 state.tab，
   // 这里负责把视觉同步回来，避免"video 标签页高亮却显示音频列表"的脱节。
   for (const x of document.querySelectorAll(".tab")) {
-    x.classList.toggle("tab--active", x.getAttribute("data-tab") === state.tab);
+    const active = x.getAttribute("data-tab") === state.tab;
+    x.classList.toggle("tab--active", active);
+    x.setAttribute("aria-selected", String(active));
   }
 
   const box = el("list");

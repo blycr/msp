@@ -2,10 +2,10 @@ import { state, el, LS } from '../state.js';
 import { bus } from '../eventbus.js';
 import { t } from '../i18n.js';
 import { gpGet, logRemote, probeItem, probeText, rememberEnabled, getProgress, startHlsSession, stopHlsSession } from '../api.js';
-import { canPlayMedia, streamUrl, formatName, formatBytes, formatTime, getCfg } from '../utils.js';
+import { canPlayMedia, streamUrl, formatName, formatBytes, formatTime, getCfg, clampVideoAspectRatio } from '../utils.js';
 import { resetLyrics, renderLyrics, parseLrc, updateLyricsByTime } from '../lyrics.js';
 import { setPlaylist, updateNavLabels, playNext, buildPlaylist, generatePlayOrder } from '../playlist.js';
-import { resetMediaEl, hideAllMedia, showPreviewError, setFitBtnVisible, updateFitBtnFromVideo, setTracks, applyPlyr, applySource } from './core.js';
+import { resetMediaEl, hideAllMedia, showPreviewError, setFitBtnVisible, updateFitBtnFromVideo, setTracks, applyPlyr, applySource, getVideoEl } from './core.js';
 import { setupErrorHandler } from './transcode.js';
 import { saveProgress } from './seek.js';
 import { setupAudioTrackHandling } from './audio-track.js';
@@ -19,6 +19,28 @@ function escapeHtml(s) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+let arVideoEl = null;
+let arHandler = null;
+
+function applyVideoAspectRatio(videoEl) {
+  const box = el("playerBox");
+  if (!box || !videoEl) return;
+  if (arVideoEl && arHandler) {
+    arVideoEl.removeEventListener("loadedmetadata", arHandler);
+    arVideoEl.removeEventListener("resize", arHandler);
+  }
+  const apply = () => {
+    if (videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+      box.style.setProperty("--video-ar", clampVideoAspectRatio(videoEl.videoWidth, videoEl.videoHeight));
+    }
+  };
+  arVideoEl = videoEl;
+  arHandler = apply;
+  apply();
+  videoEl.addEventListener("loadedmetadata", apply);
+  videoEl.addEventListener("resize", apply);
 }
 
 function revokeCurrentBlob() {
@@ -159,12 +181,6 @@ export async function playItem(item, opts) {
   }
   resetLyrics();
 
-  if (options.user && window.matchMedia && window.matchMedia("(max-width: 1024px)").matches) {
-    try {
-      document.querySelector(".stage")?.scrollIntoView({ behavior: "smooth", block: "start" });
-    } catch { }
-  }
-
   if (options.user && !options.fromPlaylist && getCfg("features.playlist", true)) {
     const pl = buildPlaylist(item, item.kind);
     if (pl.items.length) {
@@ -270,15 +286,25 @@ export async function playItem(item, opts) {
     const meta = el("audioMeta");
     const cover = el("audioCover");
     const placeholder = el("audioCoverPlaceholder");
+    const ambient = el("audioAmbient");
 
     if (item.coverId) {
-      cover.src = streamUrl(item.coverId);
+      const coverSrc = streamUrl(item.coverId);
+      cover.src = coverSrc;
       cover.hidden = false;
       if (placeholder) placeholder.hidden = true;
+      if (ambient) {
+        ambient.style.backgroundImage = `url("${coverSrc.replace(/"/g, '\\"')}")`;
+        ambient.classList.add("is-active");
+      }
     } else {
       cover.removeAttribute("src");
       cover.hidden = true;
       if (placeholder) placeholder.hidden = false;
+      if (ambient) {
+        ambient.classList.remove("is-active");
+        ambient.style.backgroundImage = "";
+      }
     }
 
     meta.style.opacity = "0";
@@ -351,13 +377,13 @@ export async function playItem(item, opts) {
             return;
           }
 
-          const forceCaptions = () => {
+          const forceCaptions = (targetVideo) => {
             try {
               if (state.plyr?.captions) {
                 state.plyr.currentTrack = 0;
                 state.plyr.captions.active = true;
               }
-              const tt = video.textTracks;
+              const tt = targetVideo?.textTracks;
               if (tt && tt.length > 0) {
                 for (let i = 0; i < tt.length; i++) tt[i].mode = "disabled";
                 tt[0].mode = "showing";
@@ -367,10 +393,19 @@ export async function playItem(item, opts) {
 
           const finishSwitch = () => {
             if (token !== state.selectionToken) return;
+            // Plyr's source setter destroys and recreates <video>, dropping id and dataset.fit.
+            const liveVideo = getVideoEl() || video;
+            if (liveVideo) {
+              if (!liveVideo.id) liveVideo.id = "videoEl";
+              liveVideo.dataset.fit = gpGet("msp.video.fit") || "contain";
+              applyVideoAspectRatio(liveVideo);
+              updateFitBtnFromVideo(liveVideo);
+              setupAudioTrackHandling(liveVideo);
+            }
             if (options.autoplay && state.plyr) {
               state.plyr.play().catch(() => { });
             }
-            forceCaptions();
+            forceCaptions(liveVideo);
             state.plyr?.on("ended", onMediaEnded);
             state.isSwitchingMedia = false;
           };
@@ -464,6 +499,7 @@ export async function playItem(item, opts) {
 
     setTracks(video, subs);
     video.style.display = "block";
+    applyVideoAspectRatio(video);
     video.addEventListener('canplay', () => {
       bus.emit('transcode:status', null);
     }, { once: true });

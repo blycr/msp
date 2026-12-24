@@ -3,6 +3,8 @@ import { bus } from '../eventbus.js';
 import { addFavorite, removeFavorite } from '../api.js';
 import { playAtIndex } from '../playlist.js';
 import { renderList, showDlg, getRowItem, setFavBtnState } from './render.js';
+import { showToast } from './toast.js';
+import { t } from '../i18n.js';
 
 // 容器级事件委托：#list / #plList 各绑定一次 click + keydown（模块初始化时），
 // 行不再逐个 addEventListener。行通过 data-id / data-path / data-pl-index
@@ -94,7 +96,7 @@ function navigateFolderUp() {
 }
 
 // 收藏 toggle：只更新 state.favoriteIds 与该行的星标状态，不做全量 renderList。
-async function toggleFavorite(id) {
+export async function toggleFavorite(id) {
   if (!id || state.dbAvailable === false) return;
   const isFav = !!state.favoriteIds?.has(id);
   try {
@@ -106,11 +108,14 @@ async function toggleFavorite(id) {
       if (!state.favoriteIds) state.favoriteIds = new Set();
       state.favoriteIds.add(id);
     }
-  } catch {
-    // 静默失败：星标不变；503 降级由 api 层置 state.dbAvailable 并触发 UI 刷新
+  } catch (err) {
+    if (!err?.dbUnavailable) {
+      showToast(t('fav_error'), { type: 'error' });
+    }
     return;
   }
   refreshFavButtons(id, !isFav);
+  bus.emit('favorite:change', id, !isFav);
 }
 
 function refreshFavButtons(id, isFav) {

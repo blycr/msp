@@ -1,6 +1,5 @@
 import { el } from './state.js';
 import { t } from './i18n.js';
-import { apiPost } from './api.js';
 
 export function showPinDialog() {
   const backdrop = el("pinBackdrop");
@@ -31,11 +30,20 @@ function hidePinDialog() {
 
 async function verifyPin(pin) {
   try {
-    const data = await apiPost("/api/pin", { pin });
-    return data.valid === true;
+    const res = await fetch("/api/pin", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pin }),
+      credentials: "include",
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 429 || data?.locked) {
+      return { valid: false, locked: true };
+    }
+    return { valid: res.ok && data?.valid === true, locked: false };
   } catch (e) {
     console.error("PIN verification failed:", e);
-    return false;
+    return { valid: false, locked: false };
   }
 }
 
@@ -88,14 +96,14 @@ export function bindPinDialog() {
     submitBtn.textContent = t("pin_checking");
     errorEl.textContent = "";
 
-    const valid = await verifyPin(pin);
+    const result = await verifyPin(pin);
 
-    if (valid) {
+    if (result.valid) {
       hidePinDialog();
       // Reload the page to start fresh with authenticated session
       window.location.reload();
     } else {
-      errorEl.textContent = t("pin_error");
+      errorEl.textContent = t(result.locked ? "pin_locked" : "pin_error");
       submitBtn.disabled = false;
       submitBtn.textContent = t("pin_submit");
       input.value = "";

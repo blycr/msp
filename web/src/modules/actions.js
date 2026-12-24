@@ -6,6 +6,7 @@ import { hideAllMedia, bindGlobalHotkeys, resumeLast, saveProgress } from './pla
 import { initTheme } from './theme.js';
 import { bindPinDialog, checkPinRequired, showPinDialog } from './pin.js';
 import { bus } from './eventbus.js';
+import { showToast } from './ui/toast.js';
 
 export async function loadConfig() {
   try {
@@ -72,6 +73,7 @@ export async function loadMedia(refresh, limit) {
   const data = await res.json();
   state.media = data;
   state.scanning = !!data.scanning;
+  bus.emit('scan:state', state.scanning);
   bus.emit('media:loaded');
 
   if (!refresh && !isLimitedRequest) {
@@ -211,6 +213,6 @@ export async function boot() {
     }, 50);
   } catch (e) {
     bus.emit('meta:update', t("meta_fail"));
-    alert(String(e?.message || e));
+    showToast(String(e?.message || e), { type: 'error' });
   }
 }

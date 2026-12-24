@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { compareNames, dirOfAbsPath, playlistFolderKey } from "./utils.js";
+import { compareNames, dirOfAbsPath, playlistFolderKey, clampVideoAspectRatio } from "./utils.js";
 import { hlsSessionIdFromUrl } from "./api.js";
 import { getFolderContents } from "./folder.js";
+import { computeStageQueueWindow } from "./ui/stage-queue.js";
 
 describe("playlistFolderKey", () => {
   test("groups by shareLabel + parent dir of relPath", () => {
@@ -58,5 +59,33 @@ describe("compareNames & hlsSessionIdFromUrl", () => {
   test("extracts HLS session id from playlist url", () => {
     expect(hlsSessionIdFromUrl("/api/hls/abc123/index.m3u8")).toBe("abc123");
     expect(hlsSessionIdFromUrl("/api/stream?id=xyz")).toBeNull();
+  });
+});
+
+describe("clampVideoAspectRatio", () => {
+  test("clamps extreme portrait/ultrawide ratios and defaults invalid inputs", () => {
+    expect(clampVideoAspectRatio(1920, 1080)).toBe("1.7778");
+    expect(clampVideoAspectRatio(1080, 1920)).toBe("0.5625");
+    expect(clampVideoAspectRatio(400, 1600)).toBe("0.5625");
+    expect(clampVideoAspectRatio(3000, 800)).toBe("2.3500");
+    expect(clampVideoAspectRatio(0, 1080)).toBe("16 / 9");
+    expect(clampVideoAspectRatio(NaN, 100)).toBe("16 / 9");
+  });
+});
+
+describe("computeStageQueueWindow", () => {
+  test("returns bounded window centered around current play index", () => {
+    const items = Array.from({ length: 50 }, (_, i) => ({ id: String(i), name: `ep${i}` }));
+    const order = items.map((_, i) => i);
+    const win = computeStageQueueWindow(items, order, 10, 6);
+    expect(win.map(e => e.playPos)).toEqual([8, 9, 10, 11, 12, 13]);
+    expect(win.filter(e => e.isActive).map(e => e.playPos)).toEqual([10]);
+
+    const tail = computeStageQueueWindow(items, order, 49, 5);
+    expect(tail.map(e => e.playPos)).toEqual([45, 46, 47, 48, 49]);
+  });
+
+  test("returns empty array for empty playlist", () => {
+    expect(computeStageQueueWindow([], [], 0, 10)).toEqual([]);
   });
 });
