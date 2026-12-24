@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.15.0
+
+### 概述
+
+全面重构前端 UI/UE，彻底消除移动端视频播放时画面下方大面积留白；建立手机竖屏、紧凑横屏、平板与桌面三级无重叠响应式布局，引入暗场影院舞台、底部图标导航栏、迷你播放器、内联「接下来播放」队列、歌词点击跳转与 Toast 通知，并同步修复 Plyr 切换视频丢失 `id` / `data-fit`、5 标签页截断与发布流程收敛。
+
+### 新增
+
+- **移动端底部导航栏与迷你播放器**：手机端将顶部纯文字导航改为带 SVG 图标的底部三栏导航（正在播放 / 播放列表 / 文件，适配 `safe-area-inset-bottom`）；切换至文件或播放列表且已加载音视频时，在底栏上方停靠紧凑迷你播放器（封面/图标、标题、播放/暂停、下一首与点击返回舞台）。
+- **移动端内联「接下来播放」队列**：视频/图片播放态直接在元信息与单行操作栏下方展示精简滚动队列（高亮当前项 + 最多 30 项窗口 + 「查看全部」跳转完整列表），彻底消除画面下方空白区域。
+- **全局 Toast 通知组件**：新增 `toast.js` / `toast.css`（info / success / error 三态，自动去重与定时消失），替换原生 `alert()` 与静默收藏失败提示。
+- **当前媒体快捷收藏**：播放信息栏新增 `#btnFavCurrent` 收藏按钮，与文件列表星标状态双向实时同步。
+- **动态视频宽高比适配**：新增 `clampVideoAspectRatio`（夹紧范围 `9/16`–`2.35`）实时写入 `--video-ar`，竖屏短视频与超宽视频均能合理展示。
+
+### 改进
+
+- **暗场影院舞台与三级响应式布局**：
+  - 视口改用 `100dvh` + `viewport-fit=cover`，`<meta name="theme-color">` 随明暗主题动态同步；
+  - 新增 `--cinema-bg: #05070b` 独立画布变量，视频与图片在浅色主题下不再出现刺眼白边；
+  - 桌面/平板/手机统一改为「画面居上 → 紧凑标题与单行操作条居下」；手机竖屏视频全宽吸顶（`max-height: 56dvh`），紧凑横屏（`<=920px` 且高度 `<=500px`）收敛顶/底栏为 `42px`；平板（`768px–1024px` 且高度 `>=501px`）升级为左侧舞台 + 右侧双栏抽屉（文件/播放列表切换）；
+  - 桌面端恢复 `@media (hover: hover) and (pointer: fine)` 下的 6px 细圆角滚动条。
+- **音频、歌词与交互细节**：
+  - 移动端歌词区域取消 `220px` 硬编码上限改为自适应填充剩余高度，新增静态封面模糊光晕背景（尊重 `prefers-reduced-motion` 并保留 Firefox `#audioMeta` 合成兼容修复）；
+  - 支持点击或回车歌词行直接跳转播放进度；
+  - 全部图标统一收口至 `icons.js` Feather 风格 SVG 注册表，界面全局零 emoji；
+  - 设置弹窗补充右上角关闭按钮、`Escape` 关闭与焦点归还，移动端输入框字号 `>=16px` 防止 iOS 自动缩放；刷新按钮在扫描期间展示旋转反馈；`tab` 补充 `aria-selected` 同步；
+  - 合并删除冗余的 `web/src/styles/other.css`，归位至 `base.css`、`dialog.css`、`player.css`。
+- **本地构建与发布收敛**：
+  - 移除 `.github/dependabot.yml` 并关闭仓库全部工作流（`Actions disabled`）；
+  - 本地 `release` 预设收敛为 4 个主力平台（`linux/amd64`、`linux/arm64`、`darwin/arm64`、`windows/amd64`，8 个产物含小写 `.sha256`），`scripts/build.ps1` 改用 PS7 `ForEach-Object -Parallel` + `ProcessStartInfo` 无屏障并行交叉编译，有 `golangci-lint` 时跳过重复 `go vet`；`scripts/release.ps1` 默认跳过重复测试/Lint（传 `-Verify` 重新执行）并仅推送有差异的 ref。
+
+### 修复
+
+- **Fit Mode 失效与切换视频丢失 `<video>` 标识**：补齐 `.playerbox .plyr--video video[data-fit="cover|contain"]` 规则；针对 `plyr@3.8.5` 在 `plyr.source = ...` 切换源时会销毁重建 `<video>` 元素的问题，新增 `getVideoEl()` 与 `finishSwitch()` 恢复 `id="videoEl"`、`data-fit` 及实时宽高比/音轨监听，并改进 `mini-player` 为 `#playerBox` 捕获监听。
+- **5 标签页启用 `Other` 后 `Favorites` 省略截断**：`.tab` 由等宽 `flex: 1 1 0` 改为 `flex: 1 0 auto`，平板（`320px`）与桌面（`340px`）下 5 个标签均完整单行显示无截断。
+- **PIN 429 锁定提示**：`pin.js` 区分后端 HTTP `429` 锁定响应与普通密码错误，输入框改为 `autocomplete="one-time-code"` 兼容任意字符 PIN。
+- **浅色主题设置弹窗微弱透光**：加深弹窗遮罩为 `rgba(15, 23, 42, 0.64)` 并为 `.dialog` 设置 `isolation: isolate`。
+
 ## 1.14.0
 
 ### 概述
