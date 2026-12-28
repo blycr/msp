@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.15.1
+
+### 概述
+
+聚焦前端首屏加载与缓存、服务端静态资源压缩、HLS 转码原子落盘与清理、`ffprobe` 并发探测及媒体扫描热路径优化，零破坏性变更、零新增依赖。
+
+### 改进
+
+- **前端按需拆包 `hls.js`**：移除主入口静态依赖改为按需动态 `import('hls.js')` 并增加 `hlsAttachToken` 竞态保护，主入口 JS 由 `1.0 MB` 降至 `498.87 kB`（gzip 后 `206.84 kB`），`hls.js` 独立拆出（`579.17 kB`，gzip 后 `180.58 kB`）仅在 HLS 转码播放时按需加载。
+- **嵌入式静态资源缓存与预压缩**：`internal/web` 新增 `EmbeddedHandler`（`NewEmbeddedHandler`），为内嵌静态资源懒缓存内容、强 `ETag` 与 gzip 载荷；`/assets/` 带哈希产物返回 `Cache-Control: public, max-age=31536000, immutable`，常规静态文件支持 `If-None-Match` 返回 `304 Not Modified`，`/` 维持 `no-store`，首屏总传输量降至约 `225 KB`。
+- **HTTP 中间件热点去分配**：`WithGzip` 通过 `sync.Pool` 池化复用 `*gzip.Writer`，私有 IPv4 与 IPv6 ULA 网段改为包级预解析。
+- **`ffprobe` 并发单飞与有界缓存**：`GetCodecInfo` 对同文件并发探测做 singleflight 去重、使用 15s 兜底超时并支持调用方上下文提前取消；`probeCache` 新增 2048 条上限与过期驱逐。
+- **HLS 原子写入与快速就绪轮询**：`ffmpeg` HLS 输出启用 `-hls_flags temp_file` 原子落盘，`buildHLSArgs` 探测增加 15s 超时；`/api/hls/.../index.m3u8` 等待轮询缩短至 `50ms` 并响应 `r.Context().Done()`。
+- **媒体扫描减耗提速**：`WalkShares` 入口预编译黑名单（字面量集合、正则与大小规则），合并每个媒体文件重复的 `d.Info()` 调用，对 `dirCache` 做祖先栈剪枝及时释放已离开子树内存，并将 `AssToVtt` 文本清理正则提升为包级预编译。
+
+### 修复
+
+- 修复 Windows 下 HLS 会话停止时在 `ffmpeg` 进程尚未完全退出释放句柄前即调用 `os.RemoveAll` 导致 `%TEMP%\msp_hls_*` 目录残留的问题（等待退出信号最多 2 秒后再清理）。
+- 修复 `TranscodeStream` 使用无界 `bytes.Buffer` 收集 `ffmpeg` stderr 的潜在内存增长问题（统一复用 8KB 有界 `tailBuffer`）。
+- 修复 `ClearProbeCache` 直接覆盖 `sync.Map` 结构体值的潜在并发竞态（改为 `Range` + `Delete`）。
+
 ## 1.15.0
 
 ### 概述
