@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.15.2
+
+### 概述
+
+围绕浏览器关键渲染路径（CRP）、强制同步重排与启动期网络瀑布深度优化：内联首屏核心 CSS 实现零阻塞外链样式表，按需动态拆包 `plyr`（含样式与图标）和 `pinyin-pro`，消除重复 `/api/config` 请求并并发拉取首屏数据，同时移除列表/播放列表的离屏假节点测量与歌词同帧读写重排。零破坏性变更、零新增依赖。
+
+### 改进
+
+- **内联首屏核心 CSS（零阻塞外链样式）**：`web/vite.config.js` 新增零依赖 `inlineEntryCss` 构建插件，在构建产物 `index.html` 中直接内联入口核心 CSS 并移除独立外链 `<link rel="stylesheet">` 与冗余 precache 条目，彻底消除首屏样式渲染阻塞。
+- **按需动态拆包 `plyr` 与 `pinyin-pro`**：
+  - 新建 `web/src/modules/player/plyr-bundle.js`，将 `plyr`、`plyr/dist/plyr.css`、`styles/vendor/plyr.css` 与 `plyr.svg` 打包为独立异步 chunk，仅在播放音视频时按需加载（保持样式覆盖顺序稳定并增加 `plyrInitToken` 竞态保护）；
+  - `pinyin-pro` 改为按需动态加载（搜索框 `focus` 预热或输入含字母查询时后台触发），加载完成后自动刷新筛选结果；
+  - **实测首屏产物变化**：入口 JS 由 `498.87 kB`（gzip `206.84 kB`）降至 **`98.20 kB`（gzip `31.82 kB`）**；`index.html`（含内联核心 CSS）为 `52.83 kB`（gzip `11.54 kB`）；首屏关键路径总传输量降至约 **`43.36 kB` gzip**。
+- **缩短启动期关键请求链**：`pin.js` 新增 `fetchAuthAndConfig()`，`actions.js` 复用首次 `/api/config` 响应消除重复请求；开启 PIN 时改用轻量 `/api/prefs` 校验会话（替代原先丢弃式拉取全量 `/api/media`）；`loadPrefs`、`loadMedia(false, 200)` 与 `loadFavorites` 改为 `Promise.all` 并发请求后统一触发 `media:resume`。
+
+### 修复
+
+- **消除强制同步重排（Forced Reflow）**：
+  - 移除 `ui/render.js` 与 `playlist/render.js` 中通过临时插入离屏节点并立即调用 `getBoundingClientRect()` / `getComputedStyle()` 的测量逻辑，改为从 `ResizeObserver` 的 `entry.contentRect` 获取容器尺寸并直接复用真实已渲染行/分页器高度；
+  - `lyrics.js` 高亮行切换后的布局读取与 `scrollTo` 延后至下一 `requestAnimationFrame` 执行，避免与 `classList.toggle` 同帧交错读写；`resetLyrics()` 同步取消挂起帧。
+- 提高 `player.css` 中 `.playerbox .plyr` 选择器权重，防止动态加载 `plyr/dist/plyr.css` 时覆盖 `transition`。
+
 ## 1.15.1
 
 ### 概述
