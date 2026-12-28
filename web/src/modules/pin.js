@@ -47,36 +47,35 @@ async function verifyPin(pin) {
   }
 }
 
-export async function checkPinRequired() {
+export async function fetchAuthAndConfig() {
   try {
-    // Try to access config endpoint to see if PIN is required
     const response = await fetch("/api/config", { cache: "no-store", credentials: "include" });
 
     if (response.status === 401) {
-      // PIN is required and not authenticated
-      return true;
+      return { pinRequired: true, configData: null };
     }
 
     if (response.ok) {
-      const data = await response.json();
-      // Check if PIN is enabled in config
-      if (data.config && data.config.security && data.config.security.pinEnabled) {
-        // PIN is enabled, check if we're already authenticated
-        // by trying to access a protected endpoint
-        const testResponse = await fetch("/api/media", { cache: "no-store", credentials: "include" });
+      const configData = await response.json();
+      if (configData?.config?.security?.pinEnabled) {
+        // Probe a lightweight protected endpoint instead of pulling full /api/media
+        const testResponse = await fetch("/api/prefs", { cache: "no-store", credentials: "include" });
         if (testResponse.status === 401) {
-          // Not authenticated, PIN required
-          return true;
+          return { pinRequired: true, configData };
         }
       }
+      return { pinRequired: false, configData };
     }
 
-    // PIN not required or already authenticated
-    return false;
-  } catch (e) {
-    // Network error, assume PIN not required
-    return false;
+    return { pinRequired: false, configData: null };
+  } catch {
+    return { pinRequired: false, configData: null };
   }
+}
+
+export async function checkPinRequired() {
+  const { pinRequired } = await fetchAuthAndConfig();
+  return pinRequired;
 }
 
 export function bindPinDialog() {

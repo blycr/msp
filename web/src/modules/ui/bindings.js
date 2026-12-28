@@ -4,6 +4,7 @@ import { getCfg } from '../utils.js';
 import { apiPost, gpSet } from '../api.js';
 import { bus } from '../eventbus.js';
 import { renderPlaylist, updateNavButtons, rebuildPlayOrderFromCurrent, playPrev, playNext } from '../playlist.js';
+import { preloadPinyin } from '../playlist/sort-filter.js';
 import { resumeLast, setFitBtnVisible } from '../player.js';
 import { setFitBtnLabel, getVideoEl } from '../player/core.js';
 import { icon } from '../icons.js';
@@ -126,6 +127,7 @@ export function bindUI() {
   });
 
   let searchDebounceTimer = 0;
+  el("q")?.addEventListener("focus", () => preloadPinyin(), { once: true });
   el("q").addEventListener("input", (ev) => {
     state.q = ev.target.value || "";
     clearTimeout(searchDebounceTimer);

@@ -1,7 +1,13 @@
 import { state, el } from './state.js';
 import { t } from './i18n.js';
 
+let lyricScrollRaf = 0;
+
 export function resetLyrics() {
+  if (lyricScrollRaf) {
+    cancelAnimationFrame(lyricScrollRaf);
+    lyricScrollRaf = 0;
+  }
   state.lyrics = null;
   el("lyrics").innerHTML = "";
 }
@@ -104,10 +110,15 @@ export function updateLyricsByTime(t, force) {
 
   const active = nodes[idx];
   if (active) {
-    // offsetTop is measured from the nearest positioned ancestor (.playerbox),
-    // not from the lyrics box, so use rects for a layout-independent position.
-    const lineTop = active.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
-    const top = lineTop - (box.clientHeight - active.offsetHeight) / 2;
-    box.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+    if (lyricScrollRaf) cancelAnimationFrame(lyricScrollRaf);
+    lyricScrollRaf = requestAnimationFrame(() => {
+      lyricScrollRaf = 0;
+      if (!box.isConnected || !active.isConnected) return;
+      // offsetTop is measured from the nearest positioned ancestor (.playerbox),
+      // not from the lyrics box, so use rects for a layout-independent position.
+      const lineTop = active.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+      const top = lineTop - (box.clientHeight - active.offsetHeight) / 2;
+      box.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+    });
   }
 }

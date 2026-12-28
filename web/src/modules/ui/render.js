@@ -13,6 +13,7 @@ import { diffList, clearList } from './diff.js';
 const listAutoFit = {
   raf: 0,
   inUpdate: false,
+  roSize: { w: 0, h: 0 },
   last: { boxW: 0, itemH: 0, pagerH: 0 },
   ro: null,
 };
@@ -25,45 +26,6 @@ function scheduleAutoFitListPageSize() {
   });
 }
 
-function measureListHeights(box) {
-  const w = Math.max(280, box?.clientWidth || 0);
-  const wrap = document.createElement("div");
-  wrap.style.position = "absolute";
-  wrap.style.visibility = "hidden";
-  wrap.style.pointerEvents = "none";
-  wrap.style.left = "-10000px";
-  wrap.style.top = "0";
-  wrap.style.width = `${w}px`;
-  document.body.appendChild(wrap);
-
-  const row = document.createElement("div");
-  row.className = "item";
-  const main = document.createElement("div");
-  main.className = "item__main";
-  const name = document.createElement("div");
-  name.className = "item__name";
-  name.textContent = "Sample File Item";
-  const sub = document.createElement("div");
-  sub.className = "item__sub";
-  sub.textContent = "Share · MP4";
-  main.appendChild(name);
-  main.appendChild(sub);
-  row.appendChild(main);
-  wrap.appendChild(row);
-
-  const pager = createPager({ page: 1, totalPages: 99, onPrev: () => { }, onNext: () => { } });
-  wrap.appendChild(pager);
-
-  const itemH = Math.ceil(row.getBoundingClientRect().height + (parseFloat(getComputedStyle(row).marginBottom) || 0));
-  const pagerH = Math.ceil(pager.getBoundingClientRect().height + (parseFloat(getComputedStyle(pager).marginTop) || 0));
-  wrap.remove();
-
-  return {
-    itemH: itemH > 0 ? itemH : 67,
-    pagerH: pagerH > 0 ? pagerH : 50,
-  };
-}
-
 function autoFitListPageSize() {
   if (listAutoFit.inUpdate) return;
 
@@ -74,14 +36,23 @@ function autoFitListPageSize() {
   const total = filterFiles(currentList()).length;
   if (!total) return;
 
-  const boxH = box.clientHeight || 0;
-  const boxW = box.clientWidth || 0;
+  const boxH = listAutoFit.roSize.h || box.clientHeight || 0;
+  const boxW = listAutoFit.roSize.w || box.clientWidth || 0;
   if (boxH <= 0 || boxW <= 0) return;
 
   if (!listAutoFit.last.itemH || !listAutoFit.last.pagerH || listAutoFit.last.boxW !== boxW) {
-    const m = measureListHeights(box);
-    listAutoFit.last.itemH = m.itemH;
-    listAutoFit.last.pagerH = m.pagerH;
+    const firstRow = box.querySelector('.item');
+    const pager = listPager.el;
+    if (firstRow && firstRow.offsetHeight > 0) {
+      listAutoFit.last.itemH = firstRow.offsetHeight + 4;
+    } else if (!listAutoFit.last.itemH) {
+      listAutoFit.last.itemH = 67;
+    }
+    if (pager && pager.offsetHeight > 0) {
+      listAutoFit.last.pagerH = pager.offsetHeight + 8;
+    } else if (!listAutoFit.last.pagerH) {
+      listAutoFit.last.pagerH = 50;
+    }
   }
   listAutoFit.last.boxW = boxW;
 
@@ -340,11 +311,16 @@ export function renderList() {
   // Re-fit page size when the box resizes (e.g. F11 fullscreen, window drag).
   // 防御：SPA 无卸载钩子，若 box 已不在文档中则释放 observer。
   if (!listAutoFit.ro && typeof ResizeObserver !== "undefined") {
-    listAutoFit.ro = new ResizeObserver(() => {
+    listAutoFit.ro = new ResizeObserver((entries) => {
       if (!box.isConnected) {
         listAutoFit.ro.disconnect();
         listAutoFit.ro = null;
         return;
+      }
+      const cr = entries[0]?.contentRect;
+      if (cr) {
+        listAutoFit.roSize.w = cr.width;
+        listAutoFit.roSize.h = cr.height;
       }
       scheduleAutoFitListPageSize();
     });

@@ -237,7 +237,8 @@ export async function playItem(item, opts) {
     }, { once: true });
     setupErrorHandler(audio, onMediaEnded);
 
-    applyPlyr(audio, onMediaEnded);
+    const plyrOk = await applyPlyr(audio, onMediaEnded);
+    if (!plyrOk || token !== state.selectionToken) return;
     setupAudioTrackHandling(audio);
     try { audio.load(); } catch { }
 
@@ -505,7 +506,8 @@ export async function playItem(item, opts) {
     }, { once: true });
     updateFitBtnFromVideo(video);
     setupErrorHandler(video, onMediaEnded);
-    applyPlyr(video, onMediaEnded);
+    const plyrOk = await applyPlyr(video, onMediaEnded);
+    if (!plyrOk || token !== state.selectionToken) return;
     setupAudioTrackHandling(video);
 
     if (videoPlayback.url.includes("/api/hls/")) {

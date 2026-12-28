@@ -1,6 +1,6 @@
-import { pinyin } from 'pinyin-pro';
 import { state } from '../state.js';
 import { compareNames } from '../utils.js';
+import { bus } from '../eventbus.js';
 
 export function currentList() {
   if (!state.media) return [];
@@ -61,13 +61,31 @@ export function sortFiles(list) {
 // state.media 引用变化时整体清空失效；由于 key 是 name 本身，残留条目也不会造成错误匹配。
 const pinyinCache = new Map();
 let pinyinCacheMedia = null;
+let pinyinFn = null;
+let pinyinPromise = null;
+
+export function preloadPinyin() {
+  if (pinyinFn || pinyinPromise) return pinyinPromise;
+  pinyinPromise = import('pinyin-pro')
+    .then((m) => {
+      pinyinFn = m.pinyin;
+      cachedFilterSource = null;
+      cachedFilterQuery = '';
+      bus.emit('search:pinyin-ready');
+    })
+    .catch(() => {
+      pinyinPromise = null;
+    });
+  return pinyinPromise;
+}
 
 function getPinyinForms(name) {
+  if (!pinyinFn) return { full: "", first: "" };
   let entry = pinyinCache.get(name);
   if (entry) return entry;
   try {
-    const full = pinyin(name, { toneType: "none", type: "array" }).join("").toLowerCase();
-    const first = pinyin(name, { pattern: "first", toneType: "none" }).replace(/\s+/g, "").toLowerCase();
+    const full = pinyinFn(name, { toneType: "none", type: "array" }).join("").toLowerCase();
+    const first = pinyinFn(name, { pattern: "first", toneType: "none" }).replace(/\s+/g, "").toLowerCase();
     entry = { full, first };
   } catch {
     entry = { full: "", first: "" };
@@ -105,6 +123,9 @@ export function filterFiles(list) {
     }
     const lower = q.toLowerCase();
     const qp = lower.replace(/\s+/g, "");
+    if (qp && /[a-z]/i.test(qp) && !pinyinFn) {
+      preloadPinyin();
+    }
     result = list.filter(x => {
       const name = x.name || "";
       if (name.toLowerCase().includes(lower) || (x.shareLabel || "").toLowerCase().includes(lower)) return true;

@@ -7,6 +7,7 @@ import { diffList, clearList } from '../ui/diff.js';
 const plAutoFit = {
   raf: 0,
   inUpdate: false,
+  roSize: { w: 0, h: 0 },
   last: { boxH: 0, boxW: 0, itemH: 0, pagerH: 0 },
   ro: null,
 };
@@ -23,54 +24,6 @@ export function getAutoFitState() {
   return plAutoFit;
 }
 
-function measurePlaylistHeights(box) {
-  const w = Math.max(280, box?.clientWidth || 0);
-  const wrap = document.createElement("div");
-  wrap.style.position = "absolute";
-  wrap.style.visibility = "hidden";
-  wrap.style.pointerEvents = "none";
-  wrap.style.left = "-10000px";
-  wrap.style.top = "0";
-  wrap.style.width = `${w}px`;
-  document.body.appendChild(wrap);
-
-  const row = document.createElement("div");
-  row.className = "plitem";
-
-  const idx = document.createElement("div");
-  idx.className = "plitem__idx";
-  idx.textContent = "99";
-
-  const main = document.createElement("div");
-  main.className = "plitem__main";
-
-  const name = document.createElement("div");
-  name.className = "plitem__name";
-  name.textContent = "Sample Playlist Item";
-
-  const sub = document.createElement("div");
-  sub.className = "plitem__sub";
-  sub.textContent = "Share · MP4";
-
-  main.appendChild(name);
-  main.appendChild(sub);
-  row.appendChild(idx);
-  row.appendChild(main);
-  wrap.appendChild(row);
-
-  const pager = createPager({ page: 1, totalPages: 99, onPrev: () => { }, onNext: () => { } });
-  wrap.appendChild(pager);
-
-  const itemH = Math.ceil(row.getBoundingClientRect().height || 0);
-  const pagerH = Math.ceil(pager.getBoundingClientRect().height || 0);
-  wrap.remove();
-
-  return {
-    itemH: itemH > 0 ? itemH : 44,
-    pagerH: pagerH > 0 ? pagerH : 36,
-  };
-}
-
 export function autoFitPlaylistPageSize() {
   if (plAutoFit.inUpdate) return;
 
@@ -79,15 +32,24 @@ export function autoFitPlaylistPageSize() {
   const items = state.playlist.items || [];
   if (!items.length) return;
 
-  const boxH = box.clientHeight || 0;
-  const boxW = box.clientWidth || 0;
+  const boxH = plAutoFit.roSize.h || box.clientHeight || 0;
+  const boxW = plAutoFit.roSize.w || box.clientWidth || 0;
   if (boxH <= 0 || boxW <= 0) return;
 
   const needRemeasure = !plAutoFit.last.itemH || !plAutoFit.last.pagerH || plAutoFit.last.boxW !== boxW;
   if (needRemeasure) {
-    const m = measurePlaylistHeights(box);
-    plAutoFit.last.itemH = m.itemH;
-    plAutoFit.last.pagerH = m.pagerH;
+    const firstRow = box.querySelector('.plitem');
+    const pager = plPager.el;
+    if (firstRow && firstRow.offsetHeight > 0) {
+      plAutoFit.last.itemH = firstRow.offsetHeight;
+    } else if (!plAutoFit.last.itemH) {
+      plAutoFit.last.itemH = 44;
+    }
+    if (pager && pager.offsetHeight > 0) {
+      plAutoFit.last.pagerH = pager.offsetHeight;
+    } else if (!plAutoFit.last.pagerH) {
+      plAutoFit.last.pagerH = 36;
+    }
   }
 
   plAutoFit.last.boxH = boxH;
@@ -165,11 +127,16 @@ export function renderPlaylist() {
   // Re-fit page size when the box resizes (e.g. F11 fullscreen, window drag).
   // 防御：SPA 无卸载钩子，若 box 已不在文档中则释放 observer。
   if (!plAutoFit.ro && typeof ResizeObserver !== "undefined") {
-    plAutoFit.ro = new ResizeObserver(() => {
+    plAutoFit.ro = new ResizeObserver((entries) => {
       if (!box.isConnected) {
         plAutoFit.ro.disconnect();
         plAutoFit.ro = null;
         return;
+      }
+      const cr = entries[0]?.contentRect;
+      if (cr) {
+        plAutoFit.roSize.w = cr.width;
+        plAutoFit.roSize.h = cr.height;
       }
       scheduleAutoFitPlaylistPageSize();
     });

@@ -1,5 +1,3 @@
-import Plyr from 'plyr';
-import plyrSvgUrl from '../../../node_modules/plyr/dist/plyr.svg?url';
 import { state, el, canStorage } from '../state.js';
 import { t } from '../i18n.js';
 import { gpGet, gpSet, logRemote, rememberEnabled, hlsSessionIdFromUrl, stopHlsSession } from '../api.js';
@@ -15,8 +13,17 @@ let rateChangeHandler = null;
 let lastSavedAt = 0;
 let hlsModulePromise = null;
 let hlsAttachToken = 0;
+let plyrBundlePromise = null;
+let plyrInitToken = 0;
 // 播放进度保存节流间隔（毫秒）：timeupdate 高频触发，每 10s 落一次
 const PROGRESS_SAVE_INTERVAL = 10000;
+
+function loadPlyrBundle() {
+  if (!plyrBundlePromise) {
+    plyrBundlePromise = import('./plyr-bundle.js');
+  }
+  return plyrBundlePromise;
+}
 
 function loadHls() {
   if (!hlsModulePromise) {
@@ -27,6 +34,7 @@ function loadHls() {
 
 export function destroyPlyr() {
   hlsAttachToken++;
+  plyrInitToken++;
   if (state.plyr) {
     try { state.plyr.destroy(); } catch { }
     state.plyr = null;
@@ -203,8 +211,11 @@ export function getActivePlyr() {
   return p;
 }
 
-export function applyPlyr(element, onMediaEnded) {
+export async function applyPlyr(element, onMediaEnded) {
   destroyPlyr();
+  const token = ++plyrInitToken;
+  const { Plyr, plyrSvgUrl } = await loadPlyrBundle();
+  if (token !== plyrInitToken || !element || !element.isConnected) return false;
   const isVideoElement = String(element?.tagName || "").toUpperCase() === "VIDEO";
 
   const features = state.config?.features || {};
@@ -374,6 +385,7 @@ export function applyPlyr(element, onMediaEnded) {
     };
     element.addEventListener("ratechange", rateChangeHandler);
   } catch { }
+  return true;
 }
 
 // applySource 设置媒体元素的数据源。对 HLS 播放列表 URL（视频转码）优先走

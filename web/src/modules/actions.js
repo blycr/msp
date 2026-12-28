@@ -4,21 +4,25 @@ import { t, initLang } from './i18n.js';
 import { apiGet, apiRetry, loadPrefs, loadFavorites, rememberEnabled, stopHlsSession } from './api.js';
 import { hideAllMedia, bindGlobalHotkeys, resumeLast, saveProgress } from './player.js';
 import { initTheme } from './theme.js';
-import { bindPinDialog, checkPinRequired, showPinDialog } from './pin.js';
+import { bindPinDialog, fetchAuthAndConfig, showPinDialog } from './pin.js';
 import { bus } from './eventbus.js';
 import { showToast } from './ui/toast.js';
+
+function applyConfigData(data) {
+  state.config = data.config;
+  state.configUrls = data.urls || [];
+  state.accessLevel = data.accessLevel || 'remote';
+  if (state.accessLevel !== 'remote') {
+    const urls = (state.configUrls).slice(0, 3).join("  ");
+    bus.emit('meta:update', urls ? t("meta_urls", urls) : t("meta_noip"));
+  }
+  bus.emit('config:loaded');
+}
 
 export async function loadConfig() {
   try {
     const data = await apiGet("/api/config");
-    state.config = data.config;
-    state.configUrls = data.urls || [];
-    state.accessLevel = data.accessLevel || 'remote';
-    if (state.accessLevel !== 'remote') {
-      const urls = (state.configUrls).slice(0, 3).join("  ");
-      bus.emit('meta:update', urls ? t("meta_urls", urls) : t("meta_noip"));
-    }
-    bus.emit('config:loaded');
+    applyConfigData(data);
   } catch (e) {
     console.error("Failed to load config:", e);
     bus.emit('meta:update', t("meta_fail"));
@@ -27,8 +31,9 @@ export async function loadConfig() {
   }
 }
 
-export async function loadMedia(refresh, limit) {
+export async function loadMedia(refresh, limit, opts) {
   const isLimitedRequest = Number(limit || 0) > 0;
+  const skipResume = !!opts?.skipResume;
 
   const headers = {};
   if (!refresh && !isLimitedRequest && !state.media?.limited) {
@@ -55,10 +60,10 @@ export async function loadMedia(refresh, limit) {
       // 配合 renderList 的 tab 高亮自同步，视觉始终与 state.tab 一致。
       if (!state.tab) state.tab = "video";
       bus.emit('media:loaded');
-      bus.emit('media:resume');
+      if (!skipResume) bus.emit('media:resume');
       return;
     }
-    return loadMedia(true, 0);
+    return loadMedia(true, 0, opts);
   }
 
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
@@ -76,7 +81,7 @@ export async function loadMedia(refresh, limit) {
   bus.emit('scan:state', state.scanning);
   bus.emit('media:loaded');
 
-  if (!refresh && !isLimitedRequest) {
+  if (!refresh && !isLimitedRequest && !skipResume) {
     bus.emit('media:resume');
   }
 
@@ -178,39 +183,47 @@ export async function boot() {
   if (nextBtn) nextBtn.disabled = true;
   if (previewSub) previewSub.textContent = "";
 
-  // Check if PIN is required
-  const pinRequired = await checkPinRequired();
+  // Check if PIN is required and reuse the initial /api/config response
+  const { pinRequired, configData } = await fetchAuthAndConfig();
   if (pinRequired) {
     showPinDialog();
     return; // Stop boot process until PIN is verified
   }
 
   try {
-    // Retry initial config/prefs as the server might still be starting
-    await apiRetry(loadConfig).catch(e => console.warn("Load config failed", e));
-    await apiRetry(loadPrefs).catch(e => console.warn("Load prefs failed", e));
+    if (configData) {
+      applyConfigData(configData);
+    } else {
+      await apiRetry(loadConfig).catch(e => console.warn("Load config failed", e));
+    }
 
-    // Initial fast load (limited items)
-    await loadMedia(false, 200).catch(() => { });
+    const [, , favData] = await Promise.all([
+      apiRetry(loadPrefs).catch(e => console.warn("Load prefs failed", e)),
+      loadMedia(false, 200, { skipResume: true }).catch(() => { }),
+      loadFavorites().catch(e => {
+        console.warn("Failed to load favorites:", e);
+        return null;
+      }),
+    ]);
+
+    if (favData) {
+      state.favoriteIds = new Set((favData.items || []).map(f => f.mediaId));
+      if (state.favoriteIds.size > 0) {
+        bus.emit('media:loaded');
+      }
+    }
+
+    bus.emit('media:resume');
 
     // Full load in background only when truncated or still scanning
-    setTimeout(async () => {
-      if (state.media?.limited || state.scanning || !state.media) {
-        await loadMedia(false).catch(() => { });
-      }
-
-      // If still scanning or empty, poll for a while to update the list incrementally
-      if (state.scanning) {
-        startMediaPolling();
-      }
-      
-      try {
-        const favData = await loadFavorites();
-        state.favoriteIds = new Set((favData?.items || []).map(f => f.mediaId));
-      } catch (e) {
-        console.warn("Failed to load favorites:", e);
-      }
-    }, 50);
+    if (state.media?.limited || state.scanning || !state.media) {
+      setTimeout(async () => {
+        await loadMedia(false, 0, { skipResume: true }).catch(() => { });
+        if (state.scanning) {
+          startMediaPolling();
+        }
+      }, 50);
+    }
   } catch (e) {
     bus.emit('meta:update', t("meta_fail"));
     showToast(String(e?.message || e), { type: 'error' });

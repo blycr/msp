@@ -1,4 +1,5 @@
 import { bus } from './eventbus.js';
+import { state } from './state.js';
 import { resumeLast } from './player.js';
 import { bindUI } from './ui/bindings.js';
 import { setMeta, showDlg, updateUIForLang, renderList } from './ui/render.js';
@@ -22,6 +23,9 @@ bus.on('config:loaded', () => {
 });
 bus.on('media:loaded', () => {
   renderList();
+});
+bus.on('search:pinyin-ready', () => {
+  if ((state.q || '').trim()) renderList();
 });
 bus.on('media:resume', () => {
   resumeLast();

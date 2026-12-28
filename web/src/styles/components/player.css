@@ -2,7 +2,7 @@
 #imgEl,
 #audioMeta,
 #videoEl,
-.plyr {
+.playerbox .plyr {
   transition: opacity 0.22s ease;
 }
 
