@@ -35,6 +35,7 @@ func TestBuildHLSArgs(t *testing.T) {
 		"-f hls",
 		"-hls_time 4",
 		"-hls_list_size 0",
+		"-hls_flags temp_file",
 		"-hls_segment_filename",
 		filepath.Join(dir, "seg_%05d.ts"),
 		filepath.Join(dir, "index.m3u8"),

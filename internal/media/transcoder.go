@@ -1,7 +1,6 @@
 package media
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -183,7 +182,7 @@ func (mp *MediaProcessor) TranscodeStream(ctx context.Context, inputPath string,
 	mp.transcode.active[cmd] = struct{}{}
 	mp.transcode.mu.Unlock()
 
-	var stderr bytes.Buffer
+	var stderr tailBuffer
 	cmd.Stderr = &stderr
 
 	stdout, err := cmd.StdoutPipe()

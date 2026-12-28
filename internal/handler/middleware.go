@@ -3,6 +3,7 @@ package handler
 import (
 	"compress/gzip"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"runtime/debug"
@@ -13,6 +14,27 @@ import (
 
 	"msp/internal/constants"
 )
+
+var gzipWriterPool = sync.Pool{
+	New: func() any {
+		return gzip.NewWriter(io.Discard)
+	},
+}
+
+var (
+	cidrPrivate10  = mustParseCIDR("10.0.0.0/8")
+	cidrPrivate172 = mustParseCIDR("172.16.0.0/12")
+	cidrPrivate192 = mustParseCIDR("192.168.0.0/16")
+	cidrIPv6ULA    = mustParseCIDR("fd00::/8")
+)
+
+func mustParseCIDR(s string) *net.IPNet {
+	_, ipNet, err := net.ParseCIDR(s)
+	if err != nil {
+		panic(err)
+	}
+	return ipNet
+}
 
 type gzipResponseWriter struct {
 	http.ResponseWriter
@@ -34,7 +56,9 @@ func (g *gzipResponseWriter) WriteHeader(code int) {
 	g.Header().Add("Vary", "Accept-Encoding")
 	g.Header().Set("Content-Encoding", "gzip")
 	g.Header().Del("Content-Length")
-	g.gw = gzip.NewWriter(g.ResponseWriter)
+	gw := gzipWriterPool.Get().(*gzip.Writer)
+	gw.Reset(g.ResponseWriter)
+	g.gw = gw
 	g.ResponseWriter.WriteHeader(code)
 }
 
@@ -92,12 +116,18 @@ func WithGzip(next http.Handler) http.Handler {
 		}
 
 		grw := &gzipResponseWriter{ResponseWriter: w}
+		completed := false
 		defer func() {
 			if grw.gw != nil {
-				_ = grw.gw.Close()
+				err := grw.gw.Close()
+				if completed && err == nil {
+					grw.gw.Reset(io.Discard)
+					gzipWriterPool.Put(grw.gw)
+				}
 			}
 		}()
 		next.ServeHTTP(grw, r)
+		completed = true
 	})
 }
 
@@ -471,8 +501,7 @@ func getAccessLevel(clientIP string) AccessLevel {
 	}
 
 	// IPv6 unique local (fd00::/8)
-	_, ula, _ := net.ParseCIDR("fd00::/8")
-	if ula.Contains(ip) {
+	if cidrIPv6ULA.Contains(ip) {
 		return AccessLAN
 	}
 
@@ -480,10 +509,7 @@ func getAccessLevel(clientIP string) AccessLevel {
 }
 
 func isPrivateIPv4(ip net.IP) bool {
-	_, ten, _ := net.ParseCIDR("10.0.0.0/8")
-	_, one72, _ := net.ParseCIDR("172.16.0.0/12")
-	_, one92, _ := net.ParseCIDR("192.168.0.0/16")
-	return ten.Contains(ip) || one72.Contains(ip) || one92.Contains(ip)
+	return cidrPrivate10.Contains(ip) || cidrPrivate172.Contains(ip) || cidrPrivate192.Contains(ip)
 }
 
 // getAccessLevelFromRequest determines access level from the HTTP request.

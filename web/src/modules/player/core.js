@@ -1,5 +1,4 @@
 import Plyr from 'plyr';
-import Hls from 'hls.js';
 import plyrSvgUrl from '../../../node_modules/plyr/dist/plyr.svg?url';
 import { state, el, canStorage } from '../state.js';
 import { t } from '../i18n.js';
@@ -14,10 +13,20 @@ let plyrStallTimer = 0;
 let volumeChangeHandler = null;
 let rateChangeHandler = null;
 let lastSavedAt = 0;
+let hlsModulePromise = null;
+let hlsAttachToken = 0;
 // 播放进度保存节流间隔（毫秒）：timeupdate 高频触发，每 10s 落一次
 const PROGRESS_SAVE_INTERVAL = 10000;
 
+function loadHls() {
+  if (!hlsModulePromise) {
+    hlsModulePromise = import('hls.js').then(m => m.default || m);
+  }
+  return hlsModulePromise;
+}
+
 export function destroyPlyr() {
+  hlsAttachToken++;
   if (state.plyr) {
     try { state.plyr.destroy(); } catch { }
     state.plyr = null;
@@ -371,6 +380,7 @@ export function applyPlyr(element, onMediaEnded) {
 // hls.js（MediaSource），Safari 回退原生 HLS；其余直连/渐进式 URL 直接设 src。
 // 返回 true 表示已应用；HLS 不支持时返回 false 供调用方回退。
 export function applySource(element, url, isVideo, onReady) {
+  const token = ++hlsAttachToken;
   const nextSid = hlsSessionIdFromUrl(url);
   if (state.hlsSessionId && state.hlsSessionId !== nextSid) {
     stopHlsSession(state.hlsSessionId);
@@ -381,24 +391,40 @@ export function applySource(element, url, isVideo, onReady) {
   }
 
   if (isVideo && url && (url.includes("/api/hls/") || url.includes(".m3u8"))) {
-    if (Hls && Hls.isSupported()) {
-      try {
-        if (state.hls) {
-          try { state.hls.destroy(); } catch { }
-          state.hls = null;
-        }
-        const hls = new Hls({ maxBufferLength: 30, maxMaxBufferLength: 60 });
-        state.hls = hls;
-        if (typeof onReady === "function") {
-          hls.once(Hls.Events.MANIFEST_PARSED, () => onReady());
-        }
-        hls.loadSource(url);
-        hls.attachMedia(element);
-        return true;
-      } catch (err) {
-        console.error("hls.js attach failed", err);
-        return false;
+    const hasMSE = typeof MediaSource !== "undefined" || typeof ManagedMediaSource !== "undefined";
+    if (hasMSE) {
+      if (state.hls) {
+        try { state.hls.destroy(); } catch { }
+        state.hls = null;
       }
+      loadHls().then((Hls) => {
+        if (token !== hlsAttachToken) return;
+        if (nextSid && state.hlsSessionId !== nextSid) return;
+        if (Hls && Hls.isSupported()) {
+          try {
+            const hls = new Hls({ maxBufferLength: 30, maxMaxBufferLength: 60 });
+            state.hls = hls;
+            if (typeof onReady === "function") {
+              hls.once(Hls.Events.MANIFEST_PARSED, () => onReady());
+            }
+            hls.loadSource(url);
+            hls.attachMedia(element);
+          } catch (err) {
+            console.error("hls.js attach failed", err);
+          }
+          return;
+        }
+        // Safari 原生 HLS
+        if (element.canPlayType && element.canPlayType("application/vnd.apple.mpegurl")) {
+          if (typeof onReady === "function") {
+            element.addEventListener("loadedmetadata", () => onReady(), { once: true });
+          }
+          element.src = url;
+        }
+      }).catch((err) => {
+        console.error("hls.js load failed", err);
+      });
+      return true;
     }
     // Safari 原生 HLS
     if (element.canPlayType && element.canPlayType("application/vnd.apple.mpegurl")) {

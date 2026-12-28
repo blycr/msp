@@ -54,6 +54,123 @@ func GetBlockedStringPattern(rule string) string {
 
 type WalkCallback func(item domain.MediaItem, path string, root string) error
 
+type compiledStringRules struct {
+	exactLower map[string]struct{}
+	regexps    []*regexp.Regexp
+}
+
+func compileStringRules(list []string) compiledStringRules {
+	var r compiledStringRules
+	for _, rule := range list {
+		rule = strings.TrimSpace(rule)
+		if rule == "" {
+			continue
+		}
+		if pattern := GetBlockedStringPattern(rule); pattern != "" {
+			if re := getOrCompileRegexp(pattern); re != nil {
+				r.regexps = append(r.regexps, re)
+			}
+			continue
+		}
+		if r.exactLower == nil {
+			r.exactLower = make(map[string]struct{}, len(list))
+		}
+		r.exactLower[strings.ToLower(rule)] = struct{}{}
+	}
+	return r
+}
+
+func (r compiledStringRules) matches(target string) bool {
+	if len(r.exactLower) > 0 {
+		if _, ok := r.exactLower[strings.ToLower(target)]; ok {
+			return true
+		}
+	}
+	for _, re := range r.regexps {
+		if re.MatchString(target) {
+			return true
+		}
+	}
+	return false
+}
+
+type sizeRuleOp int
+
+const (
+	sizeRuleNone sizeRuleOp = iota
+	sizeRuleRange
+	sizeRuleGTE
+	sizeRuleLTE
+	sizeRuleGT
+	sizeRuleLT
+)
+
+type compiledSizeRule struct {
+	op  sizeRuleOp
+	min int64
+	max int64
+}
+
+func compileSizeRule(rule string) compiledSizeRule {
+	rule = strings.TrimSpace(strings.ToUpper(rule))
+	if rule == "" {
+		return compiledSizeRule{}
+	}
+	if parts := strings.Split(rule, "-"); len(parts) == 2 {
+		min := util.ParseSize(parts[0])
+		max := util.ParseSize(parts[1])
+		if min >= 0 && max > 0 {
+			return compiledSizeRule{op: sizeRuleRange, min: min, max: max}
+		}
+	}
+	if strings.HasPrefix(rule, ">=") {
+		return compiledSizeRule{op: sizeRuleGTE, min: util.ParseSize(strings.TrimPrefix(rule, ">="))}
+	}
+	if strings.HasPrefix(rule, "<=") {
+		return compiledSizeRule{op: sizeRuleLTE, max: util.ParseSize(strings.TrimPrefix(rule, "<="))}
+	}
+	if strings.HasPrefix(rule, ">") {
+		return compiledSizeRule{op: sizeRuleGT, min: util.ParseSize(strings.TrimPrefix(rule, ">"))}
+	}
+	if strings.HasPrefix(rule, "<") {
+		return compiledSizeRule{op: sizeRuleLT, max: util.ParseSize(strings.TrimPrefix(rule, "<"))}
+	}
+	return compiledSizeRule{}
+}
+
+func (r compiledSizeRule) matches(size int64) bool {
+	switch r.op {
+	case sizeRuleRange:
+		return size >= r.min && size <= r.max
+	case sizeRuleGTE:
+		return size >= r.min
+	case sizeRuleLTE:
+		return size <= r.max
+	case sizeRuleGT:
+		return size > r.min
+	case sizeRuleLT:
+		return size < r.max
+	default:
+		return false
+	}
+}
+
+type compiledBlacklist struct {
+	folders    compiledStringRules
+	extensions compiledStringRules
+	filenames  compiledStringRules
+	size       compiledSizeRule
+}
+
+func compileBlacklist(bl config.BlacklistConfig) compiledBlacklist {
+	return compiledBlacklist{
+		folders:    compileStringRules(bl.Folders),
+		extensions: compileStringRules(bl.Extensions),
+		filenames:  compileStringRules(bl.Filenames),
+		size:       compileSizeRule(bl.SizeRule),
+	}
+}
+
 func WalkShares(ctx context.Context, shares []domain.Share, blacklist config.BlacklistConfig, maxItems int, cb WalkCallback, idCodec *util.IDCodec) error {
 	limit := maxItems
 	if limit <= 0 {
@@ -62,6 +179,8 @@ func WalkShares(ctx context.Context, shares []domain.Share, blacklist config.Bla
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+
+	compiledBL := compileBlacklist(blacklist)
 
 	var (
 		mu         sync.Mutex
@@ -82,9 +201,9 @@ func WalkShares(ctx context.Context, shares []domain.Share, blacklist config.Bla
 			defer wg.Done()
 
 			w := shareWalker{
-				ctx:       ctx,
-				blacklist: blacklist,
-				dirCache:  make(map[string][]fs.DirEntry),
+				ctx:      ctx,
+				compiled: compiledBL,
+				dirCache: make(map[string][]fs.DirEntry),
 				cb: func(item domain.MediaItem, path string, rootPtr string) error {
 					mu.Lock()
 					defer mu.Unlock()
@@ -119,11 +238,35 @@ func WalkShares(ctx context.Context, shares []domain.Share, blacklist config.Bla
 }
 
 type shareWalker struct {
-	ctx       context.Context
-	blacklist config.BlacklistConfig
-	dirCache  map[string][]fs.DirEntry
-	cb        WalkCallback
-	idCodec   *util.IDCodec
+	ctx      context.Context
+	compiled compiledBlacklist
+	dirCache map[string][]fs.DirEntry
+	lastDir  string
+	cb       WalkCallback
+	idCodec  *util.IDCodec
+}
+
+func (w *shareWalker) pruneDirCache(currentDir string) {
+	if currentDir == w.lastDir {
+		return
+	}
+	w.lastDir = currentDir
+	if len(w.dirCache) == 0 {
+		return
+	}
+	sep := string(filepath.Separator)
+	for k := range w.dirCache {
+		if k == currentDir {
+			continue
+		}
+		prefix := k
+		if !strings.HasSuffix(prefix, sep) {
+			prefix += sep
+		}
+		if !strings.HasPrefix(currentDir, prefix) {
+			delete(w.dirCache, k)
+		}
+	}
 }
 
 func (w *shareWalker) walkShare(root string, shareLabel string) error {
@@ -145,23 +288,32 @@ func (w *shareWalker) handleEntry(p string, d fs.DirEntry, err error, shareLabel
 	}
 
 	if d.IsDir() {
-		if ShouldSkipDir(d.Name(), w.blacklist) {
+		w.pruneDirCache(p)
+		if w.shouldSkipDir(d.Name()) {
 			return fs.SkipDir
 		}
 		return nil
 	}
 
-	if shouldSkipFile(d, w.blacklist) {
+	w.pruneDirCache(filepath.Dir(p))
+
+	fi, skip := w.checkFile(d)
+	if skip {
 		return nil
 	}
 
-	item, err := w.buildMediaItem(p, d, shareLabel, root)
-	if err != nil {
-		slog.Warn("build media item error", "err", err)
-		return nil
-	}
-
+	item := w.buildMediaItem(p, d, fi, shareLabel, root)
 	return w.cb(item, p, root)
+}
+
+func (w *shareWalker) shouldSkipDir(name string) bool {
+	if name == "" {
+		return false
+	}
+	if strings.HasPrefix(name, ".") {
+		return true
+	}
+	return w.compiled.folders.matches(name)
 }
 
 func ShouldSkipDir(name string, blacklist config.BlacklistConfig) bool {
@@ -177,40 +329,35 @@ func ShouldSkipDir(name string, blacklist config.BlacklistConfig) bool {
 	return false
 }
 
-func shouldSkipFile(d fs.DirEntry, blacklist config.BlacklistConfig) bool {
+func (w *shareWalker) checkFile(d fs.DirEntry) (fs.FileInfo, bool) {
 	name := d.Name()
 	ext := strings.ToLower(filepath.Ext(name))
 	if ext == "" {
-		return true
+		return nil, true
 	}
-	if IsBlockedString(blacklist.Extensions, ext) {
-		return true
+	if w.compiled.extensions.matches(ext) {
+		return nil, true
 	}
-	if IsBlockedString(blacklist.Filenames, name) {
-		return true
+	if w.compiled.filenames.matches(name) {
+		return nil, true
 	}
 	if IsSubtitleExt(ext) || IsLyricsExt(ext) {
-		return true
+		return nil, true
 	}
 
 	fi, err := d.Info()
 	if err != nil {
 		slog.Warn("file info error", "err", err)
-		return true
+		return nil, true
 	}
 
-	if IsBlockedSize(fi.Size(), blacklist.SizeRule) {
-		return true
+	if w.compiled.size.matches(fi.Size()) {
+		return nil, true
 	}
-	return false
+	return fi, false
 }
 
-func (w *shareWalker) buildMediaItem(path string, d fs.DirEntry, shareLabel string, root string) (domain.MediaItem, error) {
-	fi, err := d.Info()
-	if err != nil {
-		return domain.MediaItem{}, err
-	}
-
+func (w *shareWalker) buildMediaItem(path string, d fs.DirEntry, fi fs.FileInfo, shareLabel string, root string) domain.MediaItem {
 	ext := filepath.Ext(d.Name())
 	kind := ClassifyExt(ext)
 	relDir, _ := filepath.Rel(root, filepath.Dir(path))
@@ -242,7 +389,7 @@ func (w *shareWalker) buildMediaItem(path string, d fs.DirEntry, shareLabel stri
 			item.LyricsID = w.idCodec.EncodeID(lyrics)
 		}
 	}
-	return item, nil
+	return item
 }
 
 func IsBlockedString(list []string, target string) bool {

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -276,5 +277,75 @@ func TestParseFFmpegVersionLine(t *testing.T) {
 			assert.Equal(t, c.major, major, "major for %q", c.line)
 			assert.Equal(t, c.minor, minor, "minor for %q", c.line)
 		}
+	}
+}
+
+func TestEvictProbeCacheRemovesExpiredEntries(t *testing.T) {
+	mp := NewMediaProcessor(nil, nil)
+	now := time.Now()
+	mp.storeProbeCache("expired", probeCacheEntry{
+		info:   CodecInfo{VideoCodec: "h264"},
+		expire: now.Add(-time.Second),
+	})
+	mp.storeProbeCache("fresh", probeCacheEntry{
+		info:   CodecInfo{VideoCodec: "hevc"},
+		expire: now.Add(time.Minute),
+	})
+	assert.Equal(t, int64(2), mp.probeCacheSize.Load())
+
+	mp.evictProbeCache(now)
+
+	_, hasExpired := mp.probeCache.Load("expired")
+	_, hasFresh := mp.probeCache.Load("fresh")
+	assert.False(t, hasExpired)
+	assert.True(t, hasFresh)
+	assert.Equal(t, int64(1), mp.probeCacheSize.Load())
+
+	mp.ClearProbeCache()
+	assert.Equal(t, int64(0), mp.probeCacheSize.Load())
+}
+
+func TestGetCodecInfoSingleflightAndContextCancel(t *testing.T) {
+	mp := NewMediaProcessor(nil, nil)
+	tmpDir := t.TempDir()
+	testFile := filepath.Join(tmpDir, "inflight.mp4")
+	assert.NoError(t, os.WriteFile(testFile, []byte("fake"), 0600))
+	cacheKey := getCacheKey(testFile, getFileMtime(testFile))
+
+	inFlight := &probeCall{done: make(chan struct{})}
+	mp.probeInflight.mu.Lock()
+	mp.probeInflight.calls[cacheKey] = inFlight
+	mp.probeInflight.mu.Unlock()
+
+	// Caller with canceled context returns immediately without deadlocking.
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := mp.GetCodecInfo(canceledCtx, testFile)
+	assert.ErrorIs(t, err, context.Canceled)
+
+	// Concurrent callers wait on the shared in-flight call and receive its result.
+	want := CodecInfo{VideoCodec: "h264", AudioCodec: "aac"}
+	var wg sync.WaitGroup
+	results := make([]CodecInfo, 3)
+	errs := make([]error, 3)
+	for i := 0; i < 3; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			results[idx], errs[idx] = mp.GetCodecInfo(context.Background(), testFile)
+		}(i)
+	}
+
+	time.Sleep(20 * time.Millisecond)
+	inFlight.info = want
+	mp.probeInflight.mu.Lock()
+	delete(mp.probeInflight.calls, cacheKey)
+	mp.probeInflight.mu.Unlock()
+	close(inFlight.done)
+
+	wg.Wait()
+	for i := 0; i < 3; i++ {
+		assert.NoError(t, errs[i])
+		assert.Equal(t, want, results[i])
 	}
 }

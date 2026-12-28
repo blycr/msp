@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -46,14 +45,60 @@ type probeCacheEntry struct {
 	expire time.Time
 }
 
+const (
+	maxProbeCacheEntries = 2048
+	defaultProbeTimeout  = 15 * time.Second
+)
+
+type probeCall struct {
+	done chan struct{}
+	info CodecInfo
+	err  error
+}
+
 // SetProbeCacheTTL sets the ffprobe cache TTL (default 5 minutes).
 func (mp *MediaProcessor) SetProbeCacheTTL(ttl time.Duration) {
 	mp.probeTTL.Store(int64(ttl))
 }
 
-// ClearProbeCache clears all ffprobe caches.
+// ClearProbeCache clears all ffprobe caches safely without replacing the sync.Map.
 func (mp *MediaProcessor) ClearProbeCache() {
-	mp.probeCache = sync.Map{}
+	mp.probeCache.Range(func(k, _ any) bool {
+		mp.probeCache.Delete(k)
+		return true
+	})
+	mp.probeCacheSize.Store(0)
+}
+
+func (mp *MediaProcessor) storeProbeCache(cacheKey string, entry probeCacheEntry) {
+	if _, loaded := mp.probeCache.Swap(cacheKey, entry); !loaded {
+		if mp.probeCacheSize.Add(1) > maxProbeCacheEntries {
+			mp.evictProbeCache(time.Now())
+		}
+	}
+}
+
+func (mp *MediaProcessor) evictProbeCache(now time.Time) {
+	mp.probeCache.Range(func(k, v any) bool {
+		if entry, ok := v.(probeCacheEntry); !ok || !now.Before(entry.expire) {
+			if _, loaded := mp.probeCache.LoadAndDelete(k); loaded {
+				mp.probeCacheSize.Add(-1)
+			}
+		}
+		return true
+	})
+	if mp.probeCacheSize.Load() <= maxProbeCacheEntries {
+		return
+	}
+	mp.probeCache.Range(func(k, _ any) bool {
+		if mp.probeCacheSize.Load() <= maxProbeCacheEntries {
+			return false
+		}
+		if _, loaded := mp.probeCache.LoadAndDelete(k); loaded {
+			mp.probeCacheSize.Add(-1)
+		}
+		return true
+	})
 }
 
 // resolveFFmpegPaths discovers ffmpeg and ffprobe paths once.
@@ -291,20 +336,56 @@ func (mp *MediaProcessor) GetCodecInfo(ctx context.Context, inputPath string) (C
 		if entry, valid := cached.(probeCacheEntry); valid && time.Now().Before(entry.expire) {
 			return entry.info, nil
 		}
-		mp.probeCache.Delete(cacheKey)
+		if _, loaded := mp.probeCache.LoadAndDelete(cacheKey); loaded {
+			mp.probeCacheSize.Add(-1)
+		}
 	}
 
-	info, err := mp.probeCodecInfo(ctx, inputPath)
+	mp.probeInflight.mu.Lock()
+	if mp.probeInflight.calls == nil {
+		mp.probeInflight.calls = make(map[string]*probeCall)
+	}
+	if existing, ok := mp.probeInflight.calls[cacheKey]; ok {
+		mp.probeInflight.mu.Unlock()
+		select {
+		case <-existing.done:
+			return existing.info, existing.err
+		case <-ctx.Done():
+			return CodecInfo{}, ctx.Err()
+		}
+	}
+	call := &probeCall{done: make(chan struct{})}
+	mp.probeInflight.calls[cacheKey] = call
+	mp.probeInflight.mu.Unlock()
+
+	var (
+		info CodecInfo
+		err  error
+	)
+	defer func() {
+		call.info = info
+		call.err = err
+		mp.probeInflight.mu.Lock()
+		delete(mp.probeInflight.calls, cacheKey)
+		mp.probeInflight.mu.Unlock()
+		close(call.done)
+	}()
+
+	// Use an independent bounded context so a single caller disconnecting
+	// does not cancel an in-flight probe shared by concurrent callers.
+	probeCtx, cancel := context.WithTimeout(context.Background(), defaultProbeTimeout)
+	defer cancel()
+
+	info, err = mp.probeCodecInfo(probeCtx, inputPath)
 	if err != nil {
 		return info, err
 	}
 
-	entry := probeCacheEntry{
+	mp.storeProbeCache(cacheKey, probeCacheEntry{
 		info:   info,
 		mtime:  mtime,
 		expire: time.Now().Add(time.Duration(mp.probeTTL.Load())),
-	}
-	mp.probeCache.Store(cacheKey, entry)
+	})
 
 	return info, nil
 }

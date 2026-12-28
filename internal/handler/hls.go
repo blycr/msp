@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,18 +15,33 @@ import (
 // traversal / arbitrary file reads.
 var hlsFileRe = regexp.MustCompile(`^(index\.m3u8|seg_\d{5}\.ts)$`)
 
-// waitForFile polls until path exists on disk or the timeout elapses.
-// The first HLS segment/playlist takes a few seconds to appear after ffmpeg
+// waitForFile polls until path exists on disk, ctx is canceled, or timeout elapses.
+// The first HLS segment/playlist takes a short time to appear after ffmpeg
 // starts, and the player may request it immediately.
-func waitForFile(path string, timeout time.Duration) bool {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(path); err == nil { //nolint:gosec // path 已由调用方正则 + Clean 校验
-			return true
-		}
-		time.Sleep(200 * time.Millisecond)
+func waitForFile(ctx context.Context, path string, timeout time.Duration) bool {
+	if _, err := os.Stat(path); err == nil { //nolint:gosec // path 已由调用方正则 + Clean 校验
+		return true
 	}
-	return false
+	if timeout <= 0 {
+		return false
+	}
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-timer.C:
+			return false
+		case <-ticker.C:
+			if _, err := os.Stat(path); err == nil { //nolint:gosec // path 已由调用方正则 + Clean 校验
+				return true
+			}
+		}
+	}
 }
 
 // HandleHLS serves m3u8 playlists and TS segments for HLS transcode sessions,
@@ -88,7 +104,7 @@ func (h *Handler) HandleHLS(w http.ResponseWriter, r *http.Request) {
 
 	full := filepath.Join(session.Dir, file)
 	if file == "index.m3u8" {
-		if !waitForFile(full, 10*time.Second) {
+		if !waitForFile(r.Context(), full, 10*time.Second) {
 			writeError(w, http.StatusNotFound, "hls playlist not ready")
 			return
 		}

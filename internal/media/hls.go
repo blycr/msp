@@ -39,6 +39,7 @@ type HLSSession struct {
 	LastAccess atomic.Int64 // unix seconds
 
 	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 // Touch refreshes the session's idle timestamp. Called by the serving handler.
@@ -46,10 +47,17 @@ func (s *HLSSession) Touch() {
 	s.LastAccess.Store(time.Now().Unix())
 }
 
-// stop cancels the ffmpeg process and removes the session's temp directory.
+// stop cancels the ffmpeg process, waits briefly for exit so open file handles
+// (notably on Windows) are released, and removes the session's temp directory.
 // The transcode-limit slot is released by the cmd.Wait goroutine.
 func (s *HLSSession) stop() {
 	s.cancel()
+	if s.done != nil {
+		select {
+		case <-s.done:
+		case <-time.After(2 * time.Second):
+		}
+	}
 	_ = os.RemoveAll(s.Dir)
 }
 
@@ -119,6 +127,7 @@ func (mp *MediaProcessor) StartHLSStream(inputPath string, opts TranscodeOptions
 		Dir:    dir,
 		Cmd:    cmd,
 		cancel: cancel,
+		done:   make(chan struct{}),
 	}
 	session.Touch()
 
@@ -130,6 +139,7 @@ func (mp *MediaProcessor) StartHLSStream(inputPath string, opts TranscodeOptions
 	// Release the transcode slot and active-map entry when ffmpeg exits
 	// (naturally, on cancel, or via KillAllTranscodeProcesses).
 	go func() {
+		defer close(session.done)
 		waitErr := cmd.Wait()
 		mp.removeProcess(cmd)
 		<-mp.transcode.limit
@@ -213,7 +223,9 @@ func (mp *MediaProcessor) cleanupExpiredHLSSessions() {
 // Codec decisions mirror TranscodeStream: stream-copy H.264/AAC, otherwise
 // hardware/software re-encode.
 func (mp *MediaProcessor) buildHLSArgs(inputPath, dir string, opts TranscodeOptions) []string {
-	codec, err := mp.GetCodecInfo(context.Background(), inputPath)
+	probeCtx, cancel := context.WithTimeout(context.Background(), defaultProbeTimeout)
+	defer cancel()
+	codec, err := mp.GetCodecInfo(probeCtx, inputPath)
 	if err != nil {
 		slog.Warn("GetCodecInfo error", "path", inputPath, "err", err)
 	}
@@ -256,6 +268,7 @@ func (mp *MediaProcessor) buildHLSArgs(inputPath, dir string, opts TranscodeOpti
 		"-hls_time", hlssessionSegmentTime,
 		"-hls_list_size", "0",
 		"-hls_allow_cache", "1",
+		"-hls_flags", "temp_file",
 		"-hls_segment_filename", filepath.Join(dir, "seg_%05d.ts"),
 		filepath.Join(dir, "index.m3u8"),
 	)

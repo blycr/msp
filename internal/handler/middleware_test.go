@@ -2,11 +2,14 @@ package handler
 
 import (
 	"compress/gzip"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"msp/internal/config"
@@ -412,4 +415,59 @@ func TestTunnelEffectiveIPPINIsolation(t *testing.T) {
 	}
 	resetPINAttempt("203.0.113.10")
 	resetPINAttempt("203.0.113.11")
+}
+
+func TestWithGzipPoolConcurrentIsolation(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/echo", func(w http.ResponseWriter, r *http.Request) {
+		msg := r.URL.Query().Get("msg")
+		w.Header().Set("Content-Type", "application/json")
+		payload, _ := json.Marshal(map[string]string{"msg": msg})
+		//nolint:gosec // G705: test-only JSON echo handler
+		_, _ = w.Write(payload)
+	})
+	h := WithGzip(mux)
+
+	const workers = 16
+	const rounds = 8
+	var wg sync.WaitGroup
+	errCh := make(chan error, workers*rounds)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for j := 0; j < rounds; j++ {
+				token := fmt.Sprintf("w%d-r%d-%s", id, j, strings.Repeat("x", 32))
+				req := httptest.NewRequest(http.MethodGet, "/api/echo?msg="+token, nil)
+				req.Header.Set("Accept-Encoding", "gzip")
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, req)
+				if w.Code != http.StatusOK || w.Header().Get("Content-Encoding") != "gzip" {
+					errCh <- fmt.Errorf("%s: bad status=%d ce=%q", token, w.Code, w.Header().Get("Content-Encoding"))
+					return
+				}
+				gr, err := gzip.NewReader(w.Body)
+				if err != nil {
+					errCh <- fmt.Errorf("%s: gzip.NewReader: %w", token, err)
+					return
+				}
+				raw, err := io.ReadAll(gr)
+				_ = gr.Close()
+				if err != nil {
+					errCh <- fmt.Errorf("%s: read gzip: %w", token, err)
+					return
+				}
+				want := `{"msg":"` + token + `"}`
+				if string(raw) != want {
+					errCh <- fmt.Errorf("got %q, want %q", string(raw), want)
+					return
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
+	}
 }

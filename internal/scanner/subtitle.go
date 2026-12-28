@@ -55,6 +55,7 @@ func FindSidecarSubtitlesCached(mediaAbs string, cache map[string][]fs.DirEntry,
 
 // 预编译的正则表达式模式
 var (
+	assCleanTextRegex = regexp.MustCompile(`\{[^}]*\}`)
 	normalizePatterns = []*regexp.Regexp{
 		regexp.MustCompile(`(?i)\.\d{3,4}p$`),
 		regexp.MustCompile(`(?i)\.\d{3,4}x\d{3,4}$`),
@@ -430,10 +431,8 @@ func AssToVtt(in []byte) []byte {
 		return t
 	}
 
-	// 预编译清理文本的正则
-	var cleanTextRegex = regexp.MustCompile(`\{[^}]*\}`)
 	cleanText := func(text string) string {
-		text = cleanTextRegex.ReplaceAllString(text, "")
+		text = assCleanTextRegex.ReplaceAllString(text, "")
 		text = strings.ReplaceAll(text, "\\N", "\n")
 		text = strings.ReplaceAll(text, "\\n", "\n")
 		text = strings.ReplaceAll(text, "\\h", " ")

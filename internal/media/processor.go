@@ -27,8 +27,13 @@ type MediaProcessor struct {
 		verOnce sync.Once
 	}
 
-	probeCache sync.Map
-	probeTTL   atomic.Int64 // nanoseconds
+	probeCache     sync.Map
+	probeCacheSize atomic.Int64
+	probeTTL       atomic.Int64 // nanoseconds
+	probeInflight  struct {
+		mu    sync.Mutex
+		calls map[string]*probeCall
+	}
 
 	transcode struct {
 		limit  chan struct{}
@@ -72,6 +77,7 @@ func WithTranscodeLimit(n int) Option {
 func NewMediaProcessor(db *storage.SQLite, idCodec *util.IDCodec, opts ...Option) *MediaProcessor {
 	mp := &MediaProcessor{db: db, idCodec: idCodec}
 	mp.probeTTL.Store(int64(5 * time.Minute))
+	mp.probeInflight.calls = make(map[string]*probeCall)
 	mp.transcode.limit = make(chan struct{}, 2)
 	mp.transcode.active = make(map[*exec.Cmd]struct{})
 	mp.hls.sessions = make(map[string]*HLSSession)

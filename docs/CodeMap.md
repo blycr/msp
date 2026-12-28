@@ -291,7 +291,7 @@ main.go
     │       ├── /api/hls/      -> HandleHLS
     │       ├── /api/ip        -> HandleIP
     │       ├── /healthz       -> 健康检查
-    │       └── /             -> ServeEmbeddedWeb
+    │       └── /             -> NewEmbeddedHandler
     │
     ├──► 启动 HTTP 服务器
     │

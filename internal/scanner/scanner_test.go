@@ -500,8 +500,7 @@ func TestBuildMediaItem(t *testing.T) {
 	require.NotNil(t, videoEntry)
 
 	w := &shareWalker{idCodec: nil}
-	item, err := w.buildMediaItem(videoPath, videoEntry, "Videos", tmpDir)
-	require.NoError(t, err)
+	item := w.buildMediaItem(videoPath, videoEntry, info, "Videos", tmpDir)
 
 	assert.Equal(t, "movie.mp4", item.Name)
 	assert.Equal(t, ".mp4", item.Ext)
@@ -738,4 +737,58 @@ func TestLrcPicker(t *testing.T) {
 		p := &lrcPicker{}
 		assert.Equal(t, "", p.choose())
 	})
+}
+
+func TestCompileBlacklistMatchesLegacy(t *testing.T) {
+	bl := config.BlacklistConfig{
+		Folders:    []string{"Temp", "/^cache_.*/"},
+		Extensions: []string{".nfo", "/^\\.tmp\\d+$/"},
+		Filenames:  []string{"Thumbs.db", "/^sample\\./i"},
+		SizeRule:   "100-500",
+	}
+	compiled := compileBlacklist(bl)
+
+	for _, target := range []string{"temp", "TEMP", "cache_01", "movies", "sub"} {
+		assert.Equal(t, IsBlockedString(bl.Folders, target), compiled.folders.matches(target), "folder %q", target)
+	}
+	for _, target := range []string{".NFO", ".tmp1", ".tmp2", ".mp4"} {
+		assert.Equal(t, IsBlockedString(bl.Extensions, target), compiled.extensions.matches(target), "ext %q", target)
+	}
+	for _, target := range []string{"thumbs.db", "Thumbs.DB", "Sample.mkv", "movie.mkv"} {
+		assert.Equal(t, IsBlockedString(bl.Filenames, target), compiled.filenames.matches(target), "file %q", target)
+	}
+
+	for _, rule := range []string{"", "100-500", ">=1KB", "<=2MB", ">100", "<100"} {
+		cs := compileSizeRule(rule)
+		for _, sz := range []int64{0, 50, 100, 300, 500, 501, 1024, 2 * 1024 * 1024} {
+			assert.Equal(t, IsBlockedSize(sz, rule), cs.matches(sz), "rule=%q size=%d", rule, sz)
+		}
+	}
+}
+
+func TestPruneDirCache(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "root")
+	branchA := filepath.Join(root, "a")
+	branchAChild := filepath.Join(branchA, "child")
+	branchB := filepath.Join(root, "b")
+
+	w := &shareWalker{
+		dirCache: map[string][]os.DirEntry{
+			root:         {},
+			branchA:      {},
+			branchAChild: {},
+			branchB:      {},
+		},
+	}
+
+	w.pruneDirCache(branchAChild)
+	assert.Contains(t, w.dirCache, root)
+	assert.Contains(t, w.dirCache, branchA)
+	assert.Contains(t, w.dirCache, branchAChild)
+	assert.NotContains(t, w.dirCache, branchB)
+
+	w.pruneDirCache(branchB)
+	assert.Contains(t, w.dirCache, root)
+	assert.NotContains(t, w.dirCache, branchA)
+	assert.NotContains(t, w.dirCache, branchAChild)
 }

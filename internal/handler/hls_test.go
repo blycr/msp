@@ -1,10 +1,13 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"msp/internal/media"
 	"msp/internal/server"
@@ -96,5 +99,46 @@ func TestHandleHLSStopEndpoints(t *testing.T) {
 		if w.Code != tc.want {
 			t.Errorf("%s %s: expected %d, got %d", tc.method, tc.path, tc.want, w.Code)
 		}
+	}
+}
+
+func TestWaitForFile(t *testing.T) {
+	dir := t.TempDir()
+
+	// Existing file returns immediately.
+	existing := filepath.Join(dir, "index.m3u8")
+	if err := os.WriteFile(existing, []byte("#EXTM3U"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !waitForFile(context.Background(), existing, time.Second) {
+		t.Fatal("expected existing file to return true")
+	}
+
+	// File appearing shortly after polling starts returns true promptly.
+	delayed := filepath.Join(dir, "delayed.m3u8")
+	go func() {
+		time.Sleep(60 * time.Millisecond)
+		_ = os.WriteFile(delayed, []byte("#EXTM3U"), 0600)
+	}()
+	start := time.Now()
+	if !waitForFile(context.Background(), delayed, 2*time.Second) {
+		t.Fatal("expected delayed file to return true")
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("expected fast detection, took %v", elapsed)
+	}
+
+	// Canceled context returns false promptly.
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		cancel()
+	}()
+	start = time.Now()
+	if waitForFile(ctx, filepath.Join(dir, "missing.m3u8"), 5*time.Second) {
+		t.Fatal("expected canceled waitForFile to return false")
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("expected prompt cancel, took %v", elapsed)
 	}
 }

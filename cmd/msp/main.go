@@ -237,9 +237,7 @@ func registerRoutes(s *server.Server, processor *media.MediaProcessor, store *st
 		})
 	})
 
-	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		web.ServeEmbeddedWeb(w, r, webRoot)
-	}))
+	mux.Handle("/", web.NewEmbeddedHandler(webRoot))
 	return mux
 }
 
